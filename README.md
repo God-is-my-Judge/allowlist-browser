@@ -106,6 +106,8 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 
 ## Install
 
+**Help get it on Google Play:** Google needs 12 testers using it for 14 days before it can be listed. If you have an Android phone, [join the testers group](https://groups.google.com/g/allowlist-browser-testers) with the Google account on your phone. When the test opens, you'll get a short email with the link.
+
 Download the APK for your phone from [Releases](../../releases): `arm64-v8a` for nearly all phones,
 `armeabi-v7a` for older and Android Go phones that are 32-bit only. Or add this repository to
 [Obtainium](https://github.com/ImranR98/Obtainium) to get updates, and turn on its option to filter
