@@ -1,0 +1,36 @@
+/* Cookie notices (see consent.js), hidden unless Settings › Browser › Privacy › Hide cookie notices is
+   off (consent.js then marks the page data-allowlist-consent-off). The boxes of the well-known consent
+   services are hidden as soon as they appear; any other notice once consent.js has found it. Nothing
+   is answered by hiding: the site is left without consent. */
+:root:not([data-allowlist-consent-off]) :is(
+  #onetrust-consent-sdk, #onetrust-banner-sdk, .onetrust-pc-dark-filter,
+  #CybotCookiebotDialog, #CybotCookiebotDialogBodyUnderlay,
+  #didomi-host,
+  #qc-cmp2-container, .qc-cmp2-container,
+  #usercentrics-root, #usercentrics-cmp-ui,
+  #truste-consent-track, #consent_blackbar, #trustarc-banner-overlay, .truste_overlay, .truste_box_overlay,
+  [id^="sp_message_container_"],
+  .fc-consent-root,
+  .osano-cm-window,
+  .cky-consent-container, .cky-overlay,
+  #cookie-notice, #cookie-law-info-bar, .cli-modal-backdrop,
+  #cmplz-cookiebanner-container,
+  #BorlabsCookieBox,
+  #iubenda-cs-banner,
+  #axeptio_overlay,
+  #lanyard_root,
+  #cmpbox, #cmpbox2, .cmpboxBG,
+  #hs-eu-cookie-confirmation,
+  #cookiescript_injected,
+  #_evidon_banner, .evidon-banner,
+  .cc-window.cc-banner, .cc-window.cc-floating,
+  [data-allowlist-consent-hidden]
+) {
+  display: none !important;
+}
+
+/* The scroll lock a notice puts on the page while it shows. */
+:root:not([data-allowlist-consent-off]):is(.sp-message-open, [data-allowlist-consent-unlock]),
+:root:not([data-allowlist-consent-off]) body:is(.didomi-popup-open, .qc-cmp-ui-showing, [data-allowlist-consent-unlock]) {
+  overflow: auto !important;
+}

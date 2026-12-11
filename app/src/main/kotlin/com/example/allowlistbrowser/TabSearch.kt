@@ -1,0 +1,305 @@
+package com.example.allowlistbrowser
+
+import android.app.Activity
+import android.app.AlertDialog
+import android.os.Handler
+import android.os.Looper
+import android.text.InputFilter
+import android.text.TextUtils
+import android.view.Gravity
+import android.view.View
+import android.view.ViewGroup.LayoutParams.MATCH_PARENT
+import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
+import android.view.inputmethod.EditorInfo
+import android.view.inputmethod.InputMethodManager
+import android.widget.CheckBox
+import android.widget.LinearLayout
+import android.widget.ScrollView
+import android.widget.TextView
+import org.mozilla.geckoview.GeckoSession
+import org.mozilla.geckoview.PageExtractionController.ContentParams
+import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.ThreadPoolExecutor
+import java.util.concurrent.TimeUnit
+
+/**
+ * Runs the existing Gecko finder on selected open documents and keeps only per-tab results.
+ * With Pattern on, it reads each page's text instead (the page script, or the engine's
+ * extraction where the script can't run) and matches it with [FindPattern], off the main thread.
+ */
+internal class TabSearch(
+    private val activity: Activity,
+    private val pages: List<Page>,
+    private val ports: PagePorts,
+    /** Open a result: the tab, the text for Find in page, and its options. */
+    private val open: (Page, String, FindOptions) -> Unit,
+    private val close: () -> Unit,
+) {
+    data class Page(
+        val session: GeckoSession,
+        val address: String,
+        val title: String,
+        val recent: Boolean,
+        val available: () -> Boolean,
+    )
+    /** [first]: with a pattern, the text of its first match (what Find in page then looks for). */
+    private data class Hit(val page: Page, val total: Int, val first: String? = null)
+    private data class Results(val term: String, val options: FindOptions, val hits: List<Hit>, val skipped: Int)
+
+    private val selected = pages.filter(Page::recent).ifEmpty { pages }.toMutableSet()
+    private val pending = linkedSetOf<Page>()
+    private val handler = Handler(Looper.getMainLooper())
+    private var timeout: Runnable? = null
+    private var generation = 0
+    private var dialog: AlertDialog? = null
+    private var query = ""
+    private var results: Results? = null
+    private var scopeOpen = false
+    private var resultsScroll = 0
+    private var redraw: (() -> Unit)? = null
+    private var options = FindOptions.saved(activity)
+    // One page at a time, its thread gone a few seconds after the last.
+    private val worker = ThreadPoolExecutor(0, 1, 5, TimeUnit.SECONDS, LinkedBlockingQueue()) { r ->
+        Thread(r, "find-pattern").apply { isDaemon = true }
+    }
+
+    /** Show what's still available after the rules changed (a schedule closed a page). */
+    fun refresh() { redraw?.invoke() }
+
+    fun show() {
+        if (dialog != null) return
+        val box = FindField(activity, "Text to find", options, withPattern = true) {
+            options = it
+            FindOptions.save(activity, it)
+        }
+        val field = box.field.apply {
+            filters = arrayOf(InputFilter.LengthFilter(200))
+            setText(query)
+            setSelection(length())
+        }
+        val choices = column()
+        val checkboxes = pages.filter { it.available() }.associateWith { page ->
+            CheckBox(activity).apply {
+                text = activity.getString(R.string.search_tab_title_address, page.title, AddressText.tabPreview(page.address))
+                ellipsize = TextUtils.TruncateAt.END
+                maxLines = 2
+                minHeight = dp(56)
+                isChecked = page in selected
+                setOnCheckedChangeListener { _, checked -> if (checked) selected.add(page) else selected.remove(page) }
+                choices.addView(this)
+            }
+        }
+        choices.addView(Ui.button(activity, "Select all") { checkboxes.values.forEach { it.isChecked = true } }, 0)
+
+        val output = column()
+        val panel = column().apply {
+            isFocusableInTouchMode = true
+            setPadding(dp(20), dp(4), dp(20), dp(12))
+            addView(box)
+            addView(Ui.fold(activity, "Choose tabs", choices, open = scopeOpen) { scopeOpen = it })
+            addView(output)
+        }
+        val scroll = ScrollView(activity).apply { addView(panel) }
+        val window = AlertDialog.Builder(activity).setTitle("Find across tabs")
+            .setView(scroll).setNegativeButton("Close", null).setPositiveButton("Search", null).create()
+        dialog = window
+        var keep = false
+
+        fun drawResults() {
+            output.removeAllViews()
+            val found = results ?: return
+            val hits = found.hits.filter { it.page.available() }
+            val unavailable = found.skipped + (found.hits.size - hits.size)
+            output.addView(note(when (hits.size) {
+                0 -> "No matching tabs found"
+                1 -> "1 matching tab"
+                else -> "${hits.size} matching tabs"
+            }))
+            if (unavailable > 0) {
+                output.addView(note(if (unavailable == 1) "1 tab couldn’t be searched or has changed"
+                    else "$unavailable tabs couldn’t be searched or have changed"))
+            }
+            for (hit in hits) {
+                val matches = when {
+                    hit.total <= 0 -> "Match found"
+                    hit.total == 1 -> "1 match"
+                    hit.total >= MAX_MATCHES -> "${MAX_MATCHES}+ matches"
+                    else -> "${hit.total} matches"
+                } + (hit.first?.let { " · first: “${it.take(40)}${if (it.length > 40) "…" else ""}”" } ?: "")
+                output.addView(Ui.button(activity, "${hit.page.title}\n${AddressText.tabPreview(hit.page.address)} · $matches") {
+                    if (!hit.page.available()) {
+                        drawResults()
+                    } else {
+                        keep = true
+                        resultsScroll = scroll.scrollY
+                        window.dismiss()
+                        // A pattern's result opens Find in page at its first match, exactly as written.
+                        if (hit.first != null) open(hit.page, hit.first, FindOptions(matchCase = true))
+                        else open(hit.page, found.term, found.options.copy(pattern = false))
+                    }
+                }.apply {
+                    gravity = Gravity.START or Gravity.CENTER_VERTICAL
+                    setPadding(dp(12), dp(8), dp(12), dp(8))
+                }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+            }
+        }
+
+        fun submit() {
+            val chosen = options
+            query = if (chosen.pattern) field.text.toString() else field.text.toString().trim()
+            if (query.isBlank()) { field.error = "Enter text to find"; return }
+            val pattern = if (!chosen.pattern) null else try {
+                FindPattern.compile(query, chosen.matchCase, chosen.wholeWord)
+            } catch (e: FindPattern.Invalid) {
+                field.error = e.message
+                return
+            }
+            val targets = checkboxes.keys.filter { it in selected && it.available() }
+            if (targets.isEmpty()) {
+                output.removeAllViews()
+                output.addView(note("Choose an open tab to search."))
+                return
+            }
+            activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
+            field.clearFocus()
+            panel.requestFocus()
+            results = null
+            output.removeAllViews()
+            output.addView(note("Searching open tabs…"))
+            val searchButton = window.getButton(AlertDialog.BUTTON_POSITIVE)
+            searchButton.isEnabled = false
+            val finished = { found: Results ->
+                results = found
+                searchButton.isEnabled = true
+                drawResults()
+            }
+            if (pattern != null) runPatternSearch(query, chosen, pattern, targets, finished)
+            else runSearch(query, chosen, targets, finished)
+        }
+
+        // A schedule closed a page while this is open: drop its tab and result now, keeping
+        // the query, the choices and the place in the list.
+        redraw = {
+            val y = scroll.scrollY
+            checkboxes.forEach { (page, box) -> box.visibility = if (page.available()) View.VISIBLE else View.GONE }
+            drawResults()
+            scroll.post { scroll.scrollTo(0, y) }
+        }
+
+        window.setOnDismissListener {
+            query = field.text.toString()
+            dialog = null
+            redraw = null
+            cancelSearch()
+            if (!keep) close()
+        }
+        window.show()
+        panel.requestFocus()
+        window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
+        field.setOnEditorActionListener { _, action, _ ->
+            if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
+            if (pending.isEmpty()) submit()
+            true
+        }
+        drawResults()
+        scroll.post { scroll.scrollTo(0, resultsScroll) }
+    }
+
+    private fun runSearch(term: String, chosen: FindOptions, pages: List<Page>, done: (Results) -> Unit) {
+        val stamp = ++generation
+        pending.addAll(pages)
+        val hits = mutableMapOf<Page, Hit>()
+        var unavailable = 0
+        fun complete(page: Page, result: GeckoSession.FinderResult?) {
+            if (stamp != generation || !pending.remove(page)) return
+            if (page.session.isOpen) page.session.finder.clear()
+            if (result == null || !page.available()) unavailable++
+            else if (result.found) hits[page] = Hit(page, result.total)
+            if (pending.isEmpty()) {
+                timeout?.let(handler::removeCallbacks)
+                timeout = null
+                done(Results(term, chosen, pages.mapNotNull(hits::get), unavailable))
+            }
+        }
+        timeout = Runnable { pending.toList().forEach { complete(it, null) } }
+            .also { handler.postDelayed(it, 4_000L) }
+        for (page in pages) {
+            val finder = page.session.finder
+            finder.clear()
+            finder.displayFlags = 0
+            finder.find(term, GeckoSession.FINDER_FIND_FORWARD or chosen.finderFlags)
+                .accept({ complete(page, it) }, { complete(page, null) })
+        }
+    }
+
+    /** Each page's text, matched one page at a time on [worker]; a page slower than its share of time is skipped. */
+    @android.annotation.SuppressLint("UnsafeOptInUsageError")    // the engine's extraction, where the page script can't run
+    private fun runPatternSearch(term: String, chosen: FindOptions, pattern: FindPattern, pages: List<Page>, done: (Results) -> Unit) {
+        val stamp = ++generation
+        pending.addAll(pages)
+        val hits = mutableMapOf<Page, Hit>()
+        var unavailable = 0
+        fun complete(page: Page, hit: Hit?, searched: Boolean) {
+            if (stamp != generation || !pending.remove(page)) return
+            if (!searched || !page.available()) unavailable++
+            else if (hit != null) hits[page] = hit
+            if (pending.isEmpty()) {
+                timeout?.let(handler::removeCallbacks)
+                timeout = null
+                done(Results(term, chosen, pages.mapNotNull(hits::get), unavailable))
+            }
+        }
+        timeout = Runnable { pending.toList().forEach { complete(it, null, searched = false) } }
+            .also { handler.postDelayed(it, 10_000L) }
+        fun match(page: Page, text: String?) {
+            if (stamp != generation || page !in pending) return
+            if (text == null) { complete(page, null, searched = false); return }
+            worker.execute {
+                val found = if (stamp != generation) null
+                    else pattern.findAll(text, MAX_MATCHES, System.nanoTime() + 3_000_000_000L)
+                handler.post {
+                    when {
+                        found == null -> complete(page, null, searched = false)
+                        found.isEmpty() -> complete(page, null, searched = true)
+                        else -> complete(page, Hit(page, found.size, text.substring(found[0].first, found[0].last + 1)), searched = true)
+                    }
+                }
+            }
+        }
+        for (page in pages) {
+            ports.ask(page.session, "text", 4_000) { answer ->
+                val text = answer?.takeIf { PagePorts.from(it, page.address) }?.optString("text")
+                if (text != null) match(page, text)
+                else page.session.sessionPageExtractor.getPageContent(ContentParams(false, true))
+                    .accept({ match(page, it) }, { match(page, null) })
+            }
+        }
+    }
+
+    private fun cancelSearch() {
+        generation++
+        timeout?.let(handler::removeCallbacks)
+        timeout = null
+        for (page in pending) if (page.session.isOpen) page.session.finder.clear()
+        pending.clear()
+    }
+
+    fun dismiss() {
+        dialog?.dismiss()
+        cancelSearch()
+    }
+
+    private companion object {
+        const val MAX_MATCHES = 1000
+    }
+
+    private fun column() = LinearLayout(activity).apply { orientation = LinearLayout.VERTICAL }
+    private fun dp(value: Int) = Ui.dp(activity, value)
+    private fun note(value: String) = TextView(activity).apply {
+        text = value
+        textSize = 14f
+        setTextColor(Ui.GREY)
+        setPadding(0, dp(5), 0, dp(5))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+}

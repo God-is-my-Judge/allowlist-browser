@@ -1,0 +1,16 @@
+{
+  "engine": "162.0.20261204170453",
+  "url": "https://codeload.github.com/mozilla-firefox/firefox/tar.gz/28eab01ab96ba4885f9f693a946bf027b7d15658",
+  "file": "legal/sources/firefox-162.0-android-build2-28eab01a.source.tar.gz",
+  "bytes": 1077824430,
+  "sha512": "9a558af000ac7f7dd9a3aa7851cd0421e0c5dcea90cb57592c18d20508549f00e4f6f4efac0e94dd5f96b193f4b29c152f9588e182abf366a0eb187c3201a473",
+  "checksum_source": "none published: SHA-512 computed when first preserved",
+  "embedded_revision_metadata": {
+    "git-archive-commit": "28eab01ab96ba4885f9f693a946bf027b7d15658"
+  },
+  "expected_revisions": [
+    "28eab01ab96ba4885f9f693a946bf027b7d15658",
+    "9fa68de01c402c443a7c85fd9b4d5f6ca3405a07"
+  ],
+  "exact_revision_match": true
+}

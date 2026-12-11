@@ -1,0 +1,75 @@
+{
+  "manifest_version": 2,
+  "name": "Allowlist guard",
+  "version": "1.25",
+  "description": "Built into the Allowlist Browser: asks the app about every request the engine makes, and cancels the ones that aren't allowed. When the app asks, it also reads the page in the tab for Reader view and Find across tabs, makes a full-screen video fill the screen and shows only the video in the picture-in-picture window, keeps video players to the quality chosen in Settings, and hides cookie notices unless that's switched off.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "guard@allowlist-browser.local"
+    }
+  },
+  "background": {
+    "scripts": [
+      "guard.js"
+    ]
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "<all_urls>"
+      ],
+      "js": [
+        "page.js"
+      ],
+      "run_at": "document_idle",
+      "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["oled.css"],
+      "css_origin": "user",
+      "js": ["oled.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["oled.css"],
+      "css_origin": "user",
+      "js": ["oled.js"],
+      "run_at": "document_end",
+      "all_frames": true,
+      "match_about_blank": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["quality.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["consent.css"],
+      "css_origin": "user",
+      "js": ["consent.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "css": ["fill.css"],
+      "css_origin": "user",
+      "js": ["fill.js"],
+      "run_at": "document_end",
+      "all_frames": true
+    }
+  ],
+  "permissions": [
+    "webRequest",
+    "webRequestBlocking",
+    "nativeMessaging",
+    "nativeMessagingFromContent",
+    "geckoViewAddons",
+    "<all_urls>"
+  ]
+}

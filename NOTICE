@@ -1,0 +1,53 @@
+Allowlist Browser
+
+The original Allowlist Browser is at https://github.com/God-is-my-Judge/allowlist-browser
+
+The original code, icon and documentation in this repository are free software: you can share
+and change them under the GNU General Public License, version 3 (see LICENSE), with the
+additional terms below. They come with no warranty; see sections 15 and 16 of that licence.
+
+Additional terms under section 7 of the GNU GPL version 3
+
+These apply to every original file in this repository, and to every copy of the app built from
+them, whether changed or not.
+
+1. Keep the notice. Keep the line "The original Allowlist Browser is at
+   https://github.com/God-is-my-Judge/allowlist-browser" in this NOTICE file and among the
+   Appropriate Legal Notices the app displays (in this app: Settings & More › About and
+   licences). (Section 7(b).)
+
+2. Say it isn't the original. A changed version must be marked as different from the original:
+   give it its own name, its own icon and its own Android application ID, and don't present it
+   as the original or as made or approved by the original's makers. (Section 7(c).)
+
+3. No right to the name. This licence grants no rights under trademark law to the names
+   "Allowlist Browser" and "God-is-my-Judge" or to the app's icon as a mark. You may still use
+   the name truthfully to say where your version came from. (Section 7(e).)
+
+Additional permission under section 7 of the GNU GPL version 3
+
+You may combine this program with Mozilla GeckoView and with the runtime libraries listed in
+legal/RUNTIME-DEPENDENCIES.md (or later versions of them, changed or not), and convey the
+result. Those parts stay under their own licences; the rest stays under this one.
+
+Not covered by that licence:
+
+- app/src/main/assets/verses/verses.md: Bible text quoted under each publisher's terms.
+  Scripture quotations marked CSB have been taken from the Christian Standard Bible®, Copyright
+  © 2017 by Holman Bible Publishers. Used by permission. Christian Standard Bible® and CSB® are
+  federally registered trademarks of Holman Bible Publishers.
+  Scripture quotations taken from the (LSB®) Legacy Standard Bible®, Copyright © 2021 by The
+  Lockman Foundation. Used by permission. All rights reserved. Managed in partnership with Three
+  Sixteen Publishing Inc. LSBible.org and 316publishing.com
+  Anyone reusing this code should follow those publishers' quotation terms, or replace the file
+  with their own verses (any translation; see Settings › Verses in the app).
+
+- Mozilla GeckoView, downloaded at build time from maven.mozilla.org and bundled unmodified in the
+  APK: Mozilla Public License 2.0 and the other licences in
+  app/src/main/assets/notices/geckoview.txt, which also names the exact engine source.
+
+- Other runtime libraries: see app/src/main/assets/notices/runtime-dependencies.txt and
+  legal/RUNTIME-DEPENDENCIES.md.
+
+- The Gradle wrapper (gradlew, gradlew.bat and gradle/wrapper/) is Gradle's, under the Apache
+  License 2.0 (a copy is in legal/evidence/runtime/Apache-2.0.txt).

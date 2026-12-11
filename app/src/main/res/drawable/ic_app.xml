@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Original Allowlist Browser artwork. See ICON-BRIEF.md. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="24dp" android:height="24dp" android:viewportWidth="108" android:viewportHeight="108">
+    <path android:fillColor="#0126BC" android:pathData="M22,4 H86 A18,18 0,0 1,104 22 V86 A18,18 0,0 1,86 104 H22 A18,18 0,0 1,4 86 V22 A18,18 0,0 1,22 4 Z"/>
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="1.3" android:scaleY="1.3">
+    <path android:fillColor="#FFFFFF" android:pathData="M33,81 V60 C33,48.4 42.4,39 54,39 C65.6,39 75,48.4 75,60 V81 H69 V60 C69,51.7 62.3,45 54,45 C45.7,45 39,51.7 39,60 V81 Z"/>
+    <path android:fillColor="#FFFFFF" android:pathData="M52,23 H56 V28 H61 V32 H56 V37 H52 V32 H47 V28 H52 Z"/>
+    <path android:fillColor="#F3EFE7" android:pathData="M57,53 L67,58 V81 L57,76 Z"/>
+    </group>
+</vector>

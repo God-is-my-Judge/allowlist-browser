@@ -1,0 +1,173 @@
+/* Zoom to fill (see fill.js): the video a full-screen player is showing covers the screen, its
+   edges trimmed. Only the marked video changes: the player's own controls stay put. A video that
+   is itself full screen is already the screen's size. A video inside a full-screen player is
+   pinned to the screen, whatever size and place the player gave it (YouTube sets those inline;
+   a user style marked important outranks them). */
+video[data-allowlist-fill] {
+  object-fit: cover !important;
+  object-position: 50% 50% !important;
+}
+
+video[data-allowlist-fill]:not(:fullscreen) {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  transform: none !important;
+}
+
+/* Not zoomed, on an upright screen (the phone kept upright, auto-rotate off): the video is pinned to
+   the screen, whole, centred, or a wide one at the top (Settings › Browser › Video, fill.js). Left to
+   YouTube, a wide video entering full screen this way stayed where its smaller player had put it,
+   at the top. Turned sideways, the player places it as before. */
+@media (orientation: portrait) {
+  video[data-allowlist-place] {
+    object-fit: contain !important;
+    object-position: 50% 50% !important;
+  }
+
+  video[data-allowlist-place="top"] {
+    object-position: 50% 0% !important;
+  }
+
+  video[data-allowlist-place]:not(:fullscreen) {
+    position: fixed !important;
+    top: 0 !important;
+    left: 0 !important;
+    right: auto !important;
+    bottom: auto !important;
+    width: 100% !important;
+    height: 100% !important;
+    min-width: 0 !important;
+    min-height: 0 !important;
+    max-width: none !important;
+    max-height: none !important;
+    margin: 0 !important;
+    padding: 0 !important;
+    border: 0 !important;
+    box-sizing: border-box !important;
+    transform: none !important;
+  }
+
+  [data-allowlist-place-path]:not(video) {
+    transform: none !important;
+    translate: none !important;
+    scale: none !important;
+    rotate: none !important;
+    perspective: none !important;
+    contain: none !important;
+    container-type: normal !important;
+    will-change: auto !important;
+  }
+}
+
+/* Zoomed to fill, the elements the video sits in don't hold it: a transform, containment and the
+   like on any of them would make the pinned video cover that element instead of the screen.
+   YouTube gives its player an empty transform, so whenever the player's box was smaller than the
+   screen (after the small window, say), the video left a black frame around it. */
+[data-allowlist-fill-path]:not(video) {
+  transform: none !important;
+  translate: none !important;
+  scale: none !important;
+  rotate: none !important;
+  perspective: none !important;
+  contain: none !important;
+  container-type: normal !important;
+  will-change: auto !important;
+}
+
+/* The picture-in-picture window shows only the video (see fill.js): everything else the full-screen
+   page shows, such as YouTube's list of videos up next or its buttons, is hidden while the window is
+   small. The marked line of elements from the root to the video stays, so the video does too. The
+   video itself is shown whole and centred, wherever the player had put it and whether or not it
+   was zoomed to fill: the window has the video's shape, and the app fits the page so this centred
+   video covers the window exactly. */
+:root[data-allowlist-pip] video[data-allowlist-pip] {
+  object-fit: contain !important;
+  object-position: 50% 50% !important;
+  visibility: visible !important;
+  opacity: 1 !important;
+  filter: none !important;
+  clip-path: none !important;
+  mask: none !important;
+  z-index: 2147483647 !important;
+}
+
+/* Whatever the player did to the elements around the video, such as sliding it up or dimming it
+   for a list of videos up next, is undone in the small window: a transform, filter, clip or
+   containment on any of them would hold the pinned video inside that element instead of the
+   screen, or darken it. Behind it, the page is black, never the page's own colour. */
+:root[data-allowlist-pip],
+:root[data-allowlist-pip] body {
+  background: #000 !important;
+}
+
+:root[data-allowlist-pip] [data-allowlist-pip]:not(video) {
+  transform: none !important;
+  translate: none !important;
+  scale: none !important;
+  rotate: none !important;
+  perspective: none !important;
+  filter: none !important;
+  backdrop-filter: none !important;
+  clip-path: none !important;
+  mask: none !important;
+  contain: none !important;
+  container-type: normal !important;
+  will-change: auto !important;
+  opacity: 1 !important;
+}
+
+:root[data-allowlist-pip] video[data-allowlist-pip]:not(:fullscreen) {
+  position: fixed !important;
+  top: 0 !important;
+  left: 0 !important;
+  right: auto !important;
+  bottom: auto !important;
+  width: 100% !important;
+  height: 100% !important;
+  min-width: 0 !important;
+  min-height: 0 !important;
+  max-width: none !important;
+  max-height: none !important;
+  margin: 0 !important;
+  padding: 0 !important;
+  border: 0 !important;
+  box-sizing: border-box !important;
+  transform: none !important;
+}
+
+:root[data-allowlist-pip] body *:not([data-allowlist-pip]),
+:root[data-allowlist-pip] body [data-allowlist-pip]::before,
+:root[data-allowlist-pip] body [data-allowlist-pip]::after {
+  visibility: hidden !important;
+}
+
+/* An ad in the small window. YouTube marks its player "ad-showing" while an ad plays; the small window
+   hides the page's own labels with the rest of the page, so it shows its own "Ad" in the corner for as
+   long as the player says so. */
+:root[data-allowlist-pip]:has(.html5-video-player.ad-showing)::after {
+  content: "Ad";
+  position: fixed !important;
+  top: 6px;
+  left: 6px;
+  z-index: 2147483647;
+  padding: 1px 6px;
+  border-radius: 3px;
+  background: rgba(0, 0, 0, 0.7);
+  color: #fff;
+  font: 600 12px/1.5 sans-serif;
+  visibility: visible !important;
+  pointer-events: none;
+}

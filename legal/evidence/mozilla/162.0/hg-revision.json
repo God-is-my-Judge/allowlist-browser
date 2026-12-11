@@ -1,0 +1,18 @@
+{
+  "node": "9fa68de01c402c443a7c85fd9b4d5f6ca3405a07",
+  "tags": [
+    "FIREFOX-ANDROID_162_0_BUILD2",
+    "FIREFOX-ANDROID_162_0_RELEASE"
+  ],
+  "parents": [
+    "5edea51bc9616b29e820e8c724a5b003c1db90c1"
+  ],
+  "date": [
+    1796403239.0,
+    0
+  ],
+  "user": "Corentin Bect <cbect@mozilla.com>",
+  "desc": "Bug 2101198 - Fix IndexOutOfBoundsException in the onboarding pager when a page is appended  a=diannaS\n\nThe pager's page count comes from a copy of the pages made in `OnboardingScreen`, but the `key` lambda runs in the `BoxWithConstraints` content. `BoxWithConstraints` is a `SubcomposeLayout` so its content is only recomposed at the next measure, and the `key` lambda keeps reading the previous copy until then.\n\nWhen a page is added from a background coroutine, the pager can see the new count while the `key` lambda still has the old list, and then it crashes.\n\nThis patch makes the `key` lambda fall back to the page index when the index is past its list, and use `getOrNull` when showing a page. That way, a temporary mismatch shows nothing instead of crashing.\n\nOriginal Revision: https://phabricator.services.mozilla.com/D349032\n\nDifferential Revision: https://phabricator.services.mozilla.com/D349125\n",
+  "branch": "default",
+  "source": "https://hg.mozilla.org/releases/mozilla-release/json-rev/9fa68de01c402c443a7c85fd9b4d5f6ca3405a07 (fetched 8 Dec 2026)"
+}

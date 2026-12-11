@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_back">‹ Settings &amp; More</string>
+    <string name="settings_back_description">Back to Settings &amp; More</string>
+    <string name="admin_back">‹ Admin</string>
+    <string name="admin_back_description">Back to Admin</string>
+    <string name="allowlist_back">‹ Allowlist</string>
+    <string name="allowlist_back_description">Back to Allowlist</string>
+    <string name="block_list_back">‹ Block list</string>
+    <string name="block_list_back_description">Back to Block list</string>
+    <string name="website_address">Website address</string>
+    <string name="search_tab_title_address">%1$s\n%2$s</string>
+    <string name="time_window_start">Start %1$s</string>
+    <string name="time_window_stop">Stop %1$s</string>
+    <string name="time_window_stop_next_day">Stop %1$s (next day)</string>
+    <string name="time_group_in_use">This group is in use. Change its assignments before deleting it.</string>
+    <string name="block_address_invalid">Enter a valid address that isn’t already blocked at all times.</string>
+</resources>

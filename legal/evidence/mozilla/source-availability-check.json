@@ -1,0 +1,16 @@
+[
+  {
+    "url": "https://github.com/mozilla-firefox/firefox/archive/2887d9de1f69c0e9776413da80e7ba0d1225dd9b.tar.gz",
+    "resolved_url": "https://codeload.github.com/mozilla-firefox/firefox/tar.gz/2887d9de1f69c0e9776413da80e7ba0d1225dd9b",
+    "status": 200,
+    "content_length": null,
+    "content_type": "application/x-gzip"
+  },
+  {
+    "url": "https://archive.mozilla.org/pub/firefox/releases/160.0/source/firefox-160.0.source.tar.xz",
+    "resolved_url": "https://archive.mozilla.org/pub/firefox/releases/160.0/source/firefox-160.0.source.tar.xz",
+    "status": 200,
+    "content_length": "824465620",
+    "content_type": "application/x-tar"
+  }
+]

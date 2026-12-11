@@ -1,0 +1,17 @@
+{
+  "as": "/builds/worker/fetches/clang/bin/clang --sysroot /builds/worker/fetches/sysroot-x86_64-linux-gnu",
+  "buildid": "20261202184225",
+  "cc": "/builds/worker/fetches/clang/bin/clang --sysroot /builds/worker/fetches/sysroot-x86_64-linux-gnu",
+  "cxx": "/builds/worker/fetches/clang/bin/clang++ --sysroot /builds/worker/fetches/sysroot-x86_64-linux-gnu -std=gnu++20",
+  "host": "x86_64-pc-linux-gnu",
+  "moz_app_id": "{ec8030f7-c20a-464f-9b0e-13a3a9e97384}",
+  "moz_app_maxversion": "162.*",
+  "moz_app_name": "firefox",
+  "moz_app_vendor": "Mozilla",
+  "moz_app_version": "162.0",
+  "moz_pkg_platform": "linux-x86_64",
+  "moz_source_repo": "https://hg.mozilla.org/releases/mozilla-release",
+  "moz_source_stamp": "5edea51bc9616b29e820e8c724a5b003c1db90c1",
+  "moz_update_channel": "release",
+  "target": "x86_64-pc-linux-gnu"
+}

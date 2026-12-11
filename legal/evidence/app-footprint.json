@@ -1,0 +1,12 @@
+{
+  "measured_on": "2026-11-20",
+  "app_version": "0.8.1",
+  "abi": "arm64-v8a",
+  "apk_bytes": 95003018,
+  "apk_sha256": "fb821d75da1cf6cc2da257095b8f185b216d033f099a2ea8506a11126f6e7864",
+  "extracted_native_library_bytes": 177391400,
+  "apk_plus_extracted_native_bytes": 272394418,
+  "native_extraction_enabled": true,
+  "installed_size_is_estimate": true,
+  "note": "APK plus extracted native libraries is a baseline; Android optimisation, browser profile, site data and cache add space. No connected physical phone was measured. Developer source mirrors are not installed on phones."
+}

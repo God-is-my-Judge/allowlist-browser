@@ -1,0 +1,27 @@
+A browser for a list you choose.
+
+## Scripture copyright and permissions
+
+Scripture quotations marked CSB have been taken from the Christian Standard Bible®, Copyright © 2017 by Holman Bible Publishers. Used by permission. Christian Standard Bible® and CSB® are federally registered trademarks of Holman Bible Publishers. Read the CSB at [read.csbible.com](https://read.csbible.com/).
+
+Scripture quotations taken from the (LSB®) Legacy Standard Bible®, Copyright © 2021 by The Lockman Foundation. Used by permission. All rights reserved. Managed in partnership with Three Sixteen Publishing Inc. [LSBible.org](https://www.lsbible.org/) and 316publishing.com
+
+Some passages are abridged or contain bracketed additions; read the full published translation for the complete wording.
+
+## What the PIN covers
+
+The trusted partner’s PIN protects changes inside this browser. The PIN and list live in the app’s storage. For a managed everyday profile, check who can clear that storage and who controls the apps available there.
+
+## Privacy
+
+The allowlist, PIN hash, bookmarks, open tabs, visit counts and preferences are stored on this device. Nothing is sent to the developer or reported to your trusted partner. There is no developer account, advertising or analytics. Sites you open receive ordinary web requests, including your IP address; they have their own privacy policies. Files you select on a website may be uploaded by that website. {safe-browsing} The full policy, with how to remove your information and how to contact us, is under Privacy policy above.
+
+{now}
+
+## This app's licence
+
+Allowlist Browser is free software: you can share it and change it under the GNU General Public License, version 3, with three short additional terms. It comes with no warranty. Both are under Licence for this app above. The original Allowlist Browser is at [github.com/God-is-my-Judge/allowlist-browser](https://github.com/God-is-my-Judge/allowlist-browser).
+
+## Engine
+
+Mozilla GeckoView is included unmodified. Some components are covered by the GNU Lesser General Public License (LGPL) 2.1. The licence notices and the source address for the exact engine build are available under Engine licences. This independent app is not affiliated with Mozilla or Blue Letter Bible.

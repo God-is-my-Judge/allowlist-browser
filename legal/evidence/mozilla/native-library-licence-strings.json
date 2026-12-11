@@ -1,0 +1,26 @@
+[
+  {
+    "path": "jni/arm64-v8a/libmozavcodec.so",
+    "sha256": "db05cafed3b6de864447871c490be1ff1c8475a816ac7a88fd3d572a03216078",
+    "licence_configuration_strings": [
+      "libavcodec license: LGPL version 2.1 or later"
+    ]
+  },
+  {
+    "path": "jni/arm64-v8a/libmozavutil.so",
+    "sha256": "7e01db3f47ed2c6b63b1b796b8ee473608c440b1de1fb2b27917c899506f7a62",
+    "licence_configuration_strings": []
+  },
+  {
+    "path": "jni/arm64-v8a/liblgpllibs.so",
+    "sha256": "6181898d4aeae67a37f4fa3def6f051f911c34f5707e2a2afdcf66b3c60d8804",
+    "licence_configuration_strings": []
+  },
+  {
+    "path": "jni/x86_64/libmozavcodec.so",
+    "sha256": "9b9c1bbcfdc33a54f70ea99c6d474d21d6fb56bc37e71ca3245e42b9887d8db7",
+    "licence_configuration_strings": [
+      "libavcodec license: LGPL version 2.1 or later"
+    ]
+  }
+]

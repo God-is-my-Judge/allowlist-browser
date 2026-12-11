@@ -1,0 +1,537 @@
+# Allowlist Browser: this implementation
+
+The choices this version makes. The purpose, values and requirements are in
+[CONCEPT.md](CONCEPT.md); anything here can be done differently without changing what the
+Allowlist Browser is.
+
+## Platform
+
+- **Android 8.0 and later**, aimed at GrapheneOS phones without another browser. Kotlin, no
+  Google Play services.
+- **Engine:** Mozilla's GeckoView (the engine of Firefox for Android), bundled unmodified, so the
+  app needs neither the System WebView nor another browser.
+- **Editions:** `public` (app ID `io.github.god_is_my_judge.allowlist`, signed with the release
+  key) is what's published. `personal` (`com.example.allowlistbrowser`) is the author's own phone
+  build.
+
+## How "only what's chosen opens" is enforced
+
+Three layers, so a gap in one is covered by another:
+
+1. **Page loads:** every navigation (typed, link, redirect, new window) is checked in
+   `MainActivity` before GeckoView loads it.
+2. **Every other request:** a small built-in WebExtension, the guard (`assets/guard/`), asks the
+   app about each request (pictures, scripts, frames, fetches, WebSockets) and blocks what isn't
+   allowed. Its answers are cached per page.
+3. **Every connection the engine opens:** a proxy auto-configuration script, fixed when the engine
+   starts (`GeckoConfig`), sends anything not on the list to a dead end, including the engine's
+   own background connections.
+
+Nothing loads until the guard is running (fail closed). Changes that need the engine to reach a
+new host restart it.
+
+The same extension carries a **page script** (`assets/guard/page.js`, a content script in each
+page's top frame). It never decides what loads. When the page has loaded it opens a port to the app
+for that tab only (`PagePorts.kt`, permission `nativeMessagingFromContent`), and reads the page only
+when the app asks: for Reader view (the article's blocks and runs, each with its size and style) or
+for Find across tabs with Pattern (the page's visible text). It makes no requests, and the page
+can't see or call it. Where it can't run (a page that hasn't finished loading), Reader falls back
+to the engine's plain-text extraction.
+
+**Google Safe Browsing** (`SafeBrowsing.kt`) is offered only in builds with the makers' own Google
+API key (`~/.allowlist-release/safebrowsing-key`, read at build time; the engine's built-in key is
+Mozilla's). Settings › Browser › Privacy has one switch per browser mode (`SafeBrowsing.pref`),
+each keeping its own choice; unset, it's on while general access is set and off with Allowlist only
+(`SafeBrowsing.on`). A choice saved with the earlier single switch seeds both (`SafeBrowsing.saved`). The general access confirmation shows its notice first, with a
+ticked box that saves "off" when unticked (Google asks that people see the notice before it's
+on), and the after-wait **General access is set** screen says it's on. On, the engine uses Google's Safe Browsing v5 in local-list mode only
+(v4 ends 2027-03-31; Firefox made the same move in Mozilla bug 1999969): it downloads hash lists,
+checks addresses on the phone, and confirms a match with a short hash prefix. Real-time lookups
+and the global cache that serves them stay off. The proxy script then also admits `safebrowsing.googleapis.com` for the engine's own
+connections (pages there still need the list). Off, the phishing and malware lists don't
+download at all; the engine's defaults would otherwise fetch them. A stopped page closes its
+session and shows a hedged warning with "Advisory provided by Google", with no way past it.
+
+## Choices
+
+- **The wait:** 48 hours after installing, counted with the phone's time-since-start
+  (`Waiting`, `CountJob`), which changing the date can't shorten; time the phone is off isn't
+  counted. During it, the built-in starting list (`StarterList`) opens and nothing else.
+- **PIN:** 4 to 8 digits, PBKDF2-SHA256 with a salt (`Pin`). Wrong tries wait 30 seconds, doubling
+  up to an hour, on elapsed time.
+- **Settings:** the overview links to Admin, Browser, Allowlist, Block list and About and licences.
+  Allowlist holds Ask for a site and shows how many requests are waiting. Admin shows the PIN prompt until unlocked, then links to Browser mode, Requests,
+  Time groups, Site rules and PIN (`SettingsActivity.Screen.admin`). Opening an Admin screen
+  while locked, including after Android restores the activity, shows the PIN prompt in its place.
+  Unlocking permits edits across all screens until Settings closes or Lock is pressed. Choosing a
+  general-access group in Browser mode clears the manual pause. A pause or resume made there is
+  picked up when the browser returns to the foreground (`MainActivity.takeListChanges`), which
+  restarts the engine with the new restriction. Order for newly added domains and pages is recorded separately from visit counts.
+- **List file:** Markdown with fenced `allowlist` blocks (`ListFile`), so it can be read and edited.
+  Backup on either list screen exports and imports it. Importing reads the picked file at once and needs the
+  PIN; if Android rebuilt Settings behind the file picker (which locks it), the file is held and
+  the PIN asked for, never dropped. The note says whether the list was saved.
+- **Bookmarks in the list file (0.9.16):** a fenced `bookmarks` block, one per line (the address with
+  spaces as `%20`, a space, the name). Backup's **Include bookmarks (N)** box, shown when there are
+  bookmarks, is ticked by default and remembered (`backup-bookmarks` preference). On import, a copy
+  with bookmarks adds **Also add its N bookmarks** (ticked) under the list choice; they're merged by
+  address (`Bookmark.merge`), so none here are removed or duplicated. The browser rereads
+  `bookmarks.txt` on resume, so its next bookmark change can't overwrite the imported ones. Earlier
+  versions skip the block, since they only open blocks fenced `allowlist`.
+- **Weekly schedules:** `TimeWindow` provides the same weekday and minute ranges to the Kotlin
+  policy and the host-level proxy script. The engine guard checks each
+  request against the current time when entries have assigned hours. Living tabs are checked at
+  minute boundaries while the process runs, when Android reports a clock or time zone change, and
+  on return to the browser. The policy reads the time zone when it's made, so a clock or time zone
+  change makes it again first (0.9.52), and refused tabs say again when they open. Closing a restricted tab’s session stops playback and removes its
+  back/forward history. A new request is checked even if Android delayed a background timer.
+  The calendar schedule uses local wall time. The first-install wait and PIN retry delay retain
+  their elapsed-time clocks. Android display time changes can affect availability, including
+  when daylight-saving time skips or repeats an hour. The "next opening" hint follows the phone's
+  time zone: a boundary in a skipped hour moves to the first minute after the jump, and in a
+  repeated hour the first one counts.
+- **Pause and resume:** anyone can pause general access from Settings & More. Resuming needs the
+  PIN unless Admin › Browser mode turns that off (`Store.requireResumePin`, on when its file is
+  missing or unreadable). Pausing from Settings & More is confirmed first when the PIN will be
+  needed to undo it.
+- **Downloads:** on unless turned off (`Store.webDownloadsEnabled`; an unreadable file counts as
+  off), and only from addresses that open because they're on the list (`Policy.allowsDownload`:
+  listed, and not blocked or outside their own hours), never from those that open only through
+  general access. The same check gates saving a copy. Anyone can turn downloads off in Settings &
+  More › Downloads, after a confirmation. Turning them on there while locked opens the PIN prompt,
+  which says it's for downloads, and the right PIN turns them on and returns with Admin still locked;
+  Back discards it.
+  Admin › Site rules has the same switch. A file from the page in front of the person that won't
+  save says why (`BrowserDownloads.offer`).
+- **Load bar:** `LoadBar` draws the bar; MainActivity says what it stands for. A load asked for in
+  the current tab (typed, bookmark, History, a link opening a new tab) shows at once at
+  `LoadBar.REQUESTED` (15%), and the bar shows its address, before the engine's first report.
+  Progress only moves forward within a load; at the end the bar fills, then fades. A requested
+  load that turns out to be a file or a move within the same page (no `onPageStart`) clears it.
+  A tab opened with an address never shows the new-tab page; until its first paint it shows the
+  page colour (`GeckoView.coverUntilFirstPaint`), not the previous tab's last frame.
+- **One item by its address:** a page entry is a host and a path (that page and those under it,
+  whatever follows "?"), or a host, a path and a query (`Pages.Page.query`) for one item a site
+  picks out after "?", such as one video at `youtube.com/watch?v=…`: the same path, and each of the
+  entry's values present once, decoded (another value under the same name could be the one a
+  server reads, so it doesn't match). `Page.parse` leaves out what `CleanLink.isTracking` would and
+  a few sites' notes of where a link was found (YouTube's `t`, Bandcamp's `from` and `search_*`);
+  on YouTube's watch page only `v` is kept. A typed block (`Page.parseForBlock`) keeps a query only
+  where it's known to name the item, so a link's extra parts can't narrow a block; a blocked item
+  matches an address that carries its values or can't be read.
+- **Saved tabs:** `saveTabs` keeps each regular tab's page, or the address it's loading (every
+  reopened tab is, at startup), or one its site's hours closed (`Policy.nextOpening`). Startup
+  reopens those that open now and, as tabs saying when they open, those closed for the time being.
+- **Asking from "Not on the list":** Ask for page (`Request.pageOf`, not for a front page without one item named), Ask for
+  host (`Request.hostOf`: the host without "www.", subdomains too) and Ask for site
+  (`Request.siteOf`: the whole site, only when it's wider than the host). Without the public suffix
+  list, `WholeSite` approximates the whole site and errs narrow: two labels for generic endings,
+  three under a country's second level (bbc.co.uk), none for shared hosting such as github.io or
+  bandcamp.com, or where it can't tell. When there's no wider site, the host's button is "Ask for site".
+- **Back and Forward:** Back clears a notice, leaves a new-tab page shown over a page, goes back a
+  page, and from a tab's first page shows the new-tab page (`Tab.backedToStart`), where Forward
+  returns. It never closes a tab. With nowhere left, the phone's Back moves the browser to the
+  background (`moveTaskToBack`) rather than finishing it, so every tab keeps its history.
+- **General access acknowledgement:** `Reminders.generalAccessWarning` and
+  `GENERAL_ACCESS_CONFIRM` are shared by Browser mode, list import and the after-wait screens. The
+  dialog's main button stays disabled until the box is ticked (`Reminders.gate`).
+- **General access and blocks:** The startup proxy evaluates general hours and timed host
+  restrictions at connection time. The guard and navigation checks evaluate page paths as well.
+  A manual pause is stored separately from list backups and restarts the engine with the current
+  restriction. At a scheduled change, the browser closes any disallowed top-level page; new
+  subresource requests also follow the current restrictions. Already rendered content inside a
+  still-allowed page remains until the page is reloaded or closed.
+- **List file fields for restrictions:** `time-window` stores the name, ISO weekday numbers (Monday
+  is 1), start and stop in `HH:mm`, separated by tabs. `during` stores the exact site or page entry
+  and group name separated by a tab. `block-during` assigns a block to a group. `general-access`
+  names the group for wider browsing. `recent-allow` and `recent-block` record list order.
+  Older copies without these fields still load.
+- **Scoped extras and companions:** hosts allowed only for a listed site's or page's parts
+  (`with` lines), and known media hosts for some sites (for example Bandcamp's bcbits.com).
+- **Helpers are for parts only (0.9.52):** Also allow, a page's own helpers, companions, and any
+  host with "Block pictures, scripts and styles from other sites" off never load a frame. A page
+  shown inside a page can be browsed inside its box, so it's a page: its host must be a site on
+  the list, its address a single page on the list, or a CAPTCHA check that's switched on. Before,
+  helpers loaded frames too, unlike what Admin says. In **Blocked on this page**, a refused frame
+  asks for itself as a page (`Request.embeddedPageOf`: its path, without what follows "?" except
+  where that names the item, such as YouTube's `v`), and a refused part still asks for its host
+  for this site or page only. YouTube's three companion paths stay allowed with any listed page,
+  not only YouTube's: they're a script and two icon folders, and a YouTube player embedded in a
+  listed page needs them with that page in the tab.
+- **A refused redirect (0.9.52):** the engine, refused a redirect in `onLoadRequest`, shows the
+  reply that redirected (usually empty) at the address before it, and reports that address in
+  `onLocationChange`, which cleared the notice: a blank page. The tab keeps the last address it let
+  load (`lastLoad`); after a refused redirect, a location change to that address leaves the notice
+  up.
+- **Screen readers (0.9.52):** while a notice, the new-tab page or the tab list covers the page,
+  the page is hidden from accessibility services (`hideCovered`, on each layout), so TalkBack
+  doesn't read the allowed page left underneath a refusal.
+- **CAPTCHA:** off by default; separate switches for Cloudflare Turnstile, hCaptcha and reCAPTCHA.
+- **No home page:** with no tabs open, the browser starts on a new tab.
+- **Verses:** `assets/verses/verses.md` holds the CSB and LSB passages (one combined file, each
+  translation under half of it) with each publisher's full notice. They take turns on the new-tab
+  page. LSB verses link to their passage on read.lsbible.org; every verse links to Blue Letter
+  Bible. Links open inside this browser, never through another app.
+- **Reader (0.9.18):** the page script picks the article (from the whole page it steps into the
+  part holding four fifths or more of the reading text, stopping at `<article>` or `<main>`, and
+  leaves out menus, forms, labels, the site header and links with no address). Each run keeps the
+  page's size, weight, italics, small capitals (as in "LORD"), text-transform, and raised or
+  lowered text, so verse numbers and footnote letters stay small and apart from the words. A
+  verse number set on its own line starts the line after it. Blocks are separated by a blank line
+  only where the page leaves space, so a poem's lines stay together (`ReaderText.kt`). Sizes keep
+  their proportion to the page's body text: A− and A+ move the body text from 12 to 30 (remembered
+  as `reader-text-sp`), nothing goes under 8, and headings stop at 1½ times the body text (and 40).
+  A page scrolled down opens in Reader at the part that was showing. Checked on Blue Letter Bible
+  (Psalm 23), read.lsbible.org (Luke 2:8–12) and read.csbible.com (Genesis 1).
+- **Find options (0.9.18):** Find in page and Find across tabs have small see-through buttons laid
+  over the end of the field: **Aa** (match case) and **Word** (whole words), and in Find across
+  tabs **.\*** (Pattern). They hide while typing and come back when the keyboard closes
+  (`FindField` in `FindBar.kt`; choices remembered, `FindOptions`). Case and whole word are the
+  engine finder's own flags. A pattern is matched by `FindPattern.kt`, a small regular-expression
+  engine whose time grows only with the page's length (a Pike machine), on a background thread
+  with 3 seconds a page, because Android's own regular expressions can run for minutes on some
+  patterns and can't be stopped. Back-references and look-around aren't supported and say so.
+  Opening a pattern's result starts Find in page at its first match, case as found.
+- **Settings layout (0.9.19):** below Settings & More, the way back ("‹ Settings & More", or ‹ Admin,
+  ‹ Allowlist) sits on its own shelf above the scrolling page, with a line under it once the page
+  scrolls. About and licences renders `about.txt` paragraphs, with `## ` lines as headings, and
+  fills `{now}` with the privacy settings as they are ("On this phone now: …"); the full policy
+  stays the same text as the published page, so it has no live values.
+- **New-tab order (0.9.18):** **Reorder** beside the order note chooses Most used first, A to Z or
+  Newest first, for bookmarks and the sites chosen together (`StartOrder` in `Usage.kt`, the
+  `start-order` preference). Newest first uses the list's recorded additions (`recent-allow`),
+  then the list order, newest last; bookmarks by the order they were added. Settings › Browser ›
+  **New tab page** has the same choice and **Reset most-used counts** (deletes `usage.txt`).
+- **Frequent and Show first (0.9.37):** with history saved, `recordHistory` also records a visit in
+  `Frequent` (`frequent.txt`) when the tab arrives at a new address (`Tab.countedUrl`: a reload, a
+  later title or returning to the tab isn't a visit). Each site keeps a 28-day bitmask of the days
+  it was visited, its visit count and its 8 most recently used pages with counts; 40 sites at most.
+  The score adds the days, a day four weeks back weighing a quarter of today, so returning beats one
+  day of many visits; visits break ties. The section lists up to ten sites, each opening its front
+  page when that opens now (the current policy), else its most visited page that does (0.9.56), as
+  History shows only what opens now: during
+  general access that includes sites visited then; with Allowlist only, just the list's (0.9.51;
+  before, only the list's sites, even during general access). Clear history deletes
+  it. **Show first** (`StartFirst`, the `start-first` preference) puts Bookmarks, Sites you chose or
+  Frequent at the top; the others follow in that order.
+- **The new-tab page's rows (0.9.53):** holding a bookmark, a site or a Frequent item opens
+  `addressMenu`, the link menu's own (Open in new tab, behind the shown one; Open in temporary tab
+  when that's on; Copy link; Copy clean link), with Rename and Remove bookmark for a bookmark and
+  Remove from Frequent for a Frequent item. A tap still opens a new tab in front, as before.
+  **Remove from Frequent** writes `hide <host>` to `frequent.txt` (`Frequent.hide`, the latest 100):
+  visits are still counted, so Undo (`unhide`), shown where the site was until the page opens
+  again, puts it back in its place; it stays off until Clear history deletes the file. Reorder
+  isn't offered there: the order is automatic (most used, A to Z, newest). **Sites you chose**
+  folds to one line with its count (`start-sites-folded`, not behind the PIN) by tapping its
+  heading; open, the heading and the order sit left of Reorder.
+- **New-tab items open here (0.9.54):** a tap on a bookmark, a site, a Frequent item or the verse's
+  links calls `openHere`, which loads it in the current tab (`go`'s steps without search), so tabs
+  don't multiply; Back from that tab's first page shows the new-tab page again. Before, each opened
+  a new tab in front and left the new-tab tab behind. Holding still offers Open in new tab.
+- **Default browser (0.9.54):** `DefaultBrowser.control` replaces the **Set as my default browser**
+  fold on the second opening page. Shown for the first time (`Reminders.content`'s `firstShowing`,
+  from `show`, not `browse`), before it's been tapped (`default-browser-asked`) and while this isn't
+  the default, it's a line styled like a fold that calls `DefaultBrowser.ask`: Android's
+  `RoleManager.createRequestRoleIntent(ROLE_BROWSER)` from Android 10, else the Default apps
+  screen. After that it's a fold with **Choose default browser** above the directions; when the
+  role is held, it says so. It looks again when its window gets focus back from Android's dialog.
+  Android stops showing its dialog after two refusals; the directions remain.
+- **Fold chevrons (0.9.55):** every heading that opens and closes is a `Ui.foldHead` (a 48 dp
+  TextView) drawn by `Ui.showFold`: the Sites heading's `ic_expand_more` while closed and
+  `ic_expand_less` while open, tinted with the heading's text colour, 1.15 times its text size, as
+  a compound drawable at the start (or after the words, for © Permissions). `Ui.fold`, the verse's
+  reference, © Permissions and the default-browser line use it; the temporary-tab options beside
+  New tab are a `Ui.iconButton` with `ic_expand_more`. The text no longer carries ▸ or ▾, so the
+  spoken names come only from `contentDescription`.
+- **Frequent names sites (0.9.56):** `Frequent.top` builds each row from the site's front page,
+  `frontPage` of its most recent page (scheme, host and port as visited, then `/`), when the policy
+  opens it, titled `Frequent.name`: the end shared by two or more differing page titles (split at
+  " - ", " | ", " · " and dashes with spaces round them: "… - YouTube" and the front page's own
+  "YouTube"), else the front page's title if visited, else "" and the row shows the host. Where the
+  front page doesn't open (a list of single pages), the row is the most visited page that does,
+  under its own title, as before. Before, every row was the most visited page, so YouTube showed as
+  the video watched most. Nothing saved changes: `frequent.txt` is read as before.
+- **Tab previews hold between rows (0.9.56):** the tab rows have 8 dp gaps, and on every move the
+  preview asked which row was under the finger: in a gap, none, so the card was removed and the Tabs
+  view showed until the next row added a new one, a flicker at each crossing. Now a move changes the
+  card only on reaching a different row (`rowAt`); in a gap, past the rows or off the list it stays,
+  and only the Cancel bars take it away. Letting go opens the tab shown unless over Cancel (before,
+  only over that tab's own row). The card is made once per gesture (`makeCard`), one size (the
+  pictures' shape when any tab has one), and `show` changes its title and picture or note in place
+  and glides it to the row with `translationY` (120 ms, decelerating; a jump when animations are
+  off). Temporary tabs have rows too, with "No preview for temporary tabs" (`Row.unavailable`), as
+  they're never pictured. A redraw of the list mid-gesture (a tab behind renaming itself) keeps the
+  gesture and the tab shown instead of cancelling it.
+- **Previews kept over the app's own screens (0.9.56):** `onStop` cleared the preview pictures, so
+  opening History or Settings & More (`SettingsActivity`, over the browser) cleared them as leaving
+  the app did. They're now cleared in `onTrimMemory` at `TRIM_MEMORY_UI_HIDDEN`, which Android sends
+  only when none of the app's screens shows: Home, another app, the screen off. `onStop` still
+  closes Reader, Find across tabs, a download's Save question (refusing it) and Recently closed,
+  stops a tab drag and saves the tabs.
+- **Tab opened behind (0.9.56):** `openBehind` shows `openedBehindButton`, a `Ui.button` floated at
+  the bottom of `content` (pill: `rounded(PAPER, radius 24, stroke BLUE)`, 6 dp elevation, a polite
+  live region) reading "Opened in a new tab · Switch to it" ("temporary tab" for one), "Switch to
+  it" bold in blue. A tap selects that tab. It hides after `OPENED_BEHIND_MS` (6 s, through
+  `getRecommendedTimeoutMillis`), and when any other tab is selected, the tab list opens or that
+  tab closes (`discardTab`). It replaced a toast that couldn't be tapped.
+- **Completion finds sites (0.9.56):** `AddressCompletion.known` adds after each host its whole
+  site (`WholeSite.of`: youtube.com for m.youtube.com, not bandcamp.com for an artist's page) when
+  that opens now, so "you" completes to youtube.com after visits only to m.youtube.com, which
+  phones are sent to. During general access the list has no youtube.com to offer, so before, nothing
+  was. Hosts `KnownHosts.partsOnly` names (file delivery, fonts, YouTube's streams and pictures,
+  trackers, ads) are skipped from every source: on the list for a site's sake, they'd otherwise turn
+  "goo" into googlevideo.com.
+- **Links for other apps (0.9.56):** `onLoadRequest` hands `tel:`, `mailto:`, `sms:`, `smsto:`,
+  `mms:`, `mmsto:` and `geo:` links to Android before the list is asked ([OtherApps]), only when the
+  load comes from a tap (a page can't open apps by itself), and the page stays. The request is
+  `ACTION_VIEW` with `CATEGORY_BROWSABLE`, so only apps that accept links answer; phone and message
+  apps that don't get `ACTION_DIAL` or `ACTION_SENDTO`, which also only fill things in. With no app
+  for it, a dialog offers to copy the number or address. Holding such a link offers **Open in …
+  app** and **Copy**. Every other scheme that isn't the web's or the engine's (`intent:`, `market:`,
+  an app's own) stays refused, with its own reason (`OtherApps.REFUSED`): such links can open another
+  browser or an installer. A page's Web Share button (`navigator.share`) opens Android's share sheet
+  with its title, text and address (`onSharePrompt`); before, it did nothing.
+- **Icon buttons (0.9.55):** `Ui.iconButton` is an `ImageButton` tinted with the ink, on
+  `pressable(rounded(fill, stroke = LINE))`, at least 48 dp: the menu, Back, Forward, Reload, a
+  tab's close, a bookmark's rename and remove, and Find's arrows and close. Unavailable ones dim.
+- **Press feedback (0.9.53):** `Ui.button` returns a `PressButton`, which wraps whatever background
+  it's given (`Ui.pressable`) in a `RippleDrawable` masked by that background: a 12% wash of the
+  ink (of white on the blue fill) inside the button's own shape, only while pressed or focused
+  from a keyboard, so Pure Black stays black at rest. One that already ripples is kept. Rows that
+  open something (`twoLines`) get `Ui.rowPress`, a rounded wash 8 dp past the text on each side
+  (`rowParams` pulls the row out by as much, so the text stays in line). The root view, only a
+  place for focus to rest after "Go", draws no focus highlight (`defaultFocusHighlightEnabled`):
+  a keyboard's Enter washed the whole screen grey.
+- **Find options (0.9.53):** `FindField` lays Aa, Word and .* beside the text, never over it, each
+  a 48 dp target; when the hint and they don't fit (a narrow phone, large text) they take a second
+  line under the text, and stay there while typing. Off: the field's colour, a quiet outline and
+  grey letters (over 5:1 in every theme). On: a blue outline and bold blue letters over a faint
+  blue, black in Pure Black. A background brings its insets as padding, so each draw sets the
+  letters' padding again.
+- **Pure Black outlines (0.9.53):** the address and find fields, black like the bar, get a 1 dp
+  `Ui.LINE` outline; Settings' list actions (Ask for a site, Block an address) are black with a
+  blue edge instead of the Dark theme's navy fill.
+- **History without page loads (0.9.37):** YouTube moves to the next video or Short by changing the
+  address with no page load, so `onPageStop` never came and history missed it. `onLocationChange`
+  now records when no load is under way, and `onTitleChange` updates the entry when the page
+  renames itself afterwards. Every such address change was already checked against the list.
+- **History and temporary site data (0.9.47):** **Save browsing history** alone decides History,
+  Frequent and whether Recently closed is kept across restarts (`historySaved`). **Use temporary
+  site data** (`private`) only makes regular tabs' sessions private (`usePrivateMode`), so cookies and
+  site data go when the browser closes. Before, it also stopped all three, and Frequent said "Temporary
+  site data is on, so new visits aren't counted", which read as if History were off.
+- **Address completion (0.9.47):** `AddressField`, the address bar's `EditText`, fills in the rest of
+  an address after the cursor, selected, as Firefox's bar does. `AddressCompletion.complete` matches
+  what's typed against the start of a known address (case ignored; a typed `https://` or `http://` is
+  kept, and `www.` matched only when typed). `MainActivity.knownAddresses` reads the candidates once
+  each time the bar takes focus. In order: Frequent's sites and saved history (both only with
+  history on), open tabs except temporary ones, bookmarks, then the list's sites and its single pages
+  (whose host isn't allowed, completed to the page). Only those `policy.allowsPage` opens now, so a
+  site seen during general access stops being offered when it closes. A completion is offered only
+  after text is added at the end, never after Backspace. Keyboards that compose (Gboard) replace the
+  word with each key, so the completion is taken away before the keyboard's change and put back after.
+  A Backspace while it shows only takes the completion away: the keyboard's delete is refused and the
+  keyboard restarted (`deleteSurroundingText`), or, with a shortened composing word, the word is put
+  back as the keyboard had it, as Firefox does. A word committed as it stands keeps the completion,
+  so Go opens it. Moving the cursor keeps it as text. Nothing is sent: `complete-addresses`, on by
+  default, in Settings › Browser. A host matches in any capitals, a path only exactly (0.9.49): the
+  list can allow `/Guide` and not `/guide`.
+- **The bar asks for the keyboard (0.9.47):** a tap that gave the bar focus over a YouTube video
+  focused it without Android asking for the keyboard (no request reached the input method; seen in
+  0.9.46 too, three times in three). The bar now asks itself once the tap ends (`showSoftInput`).
+- **YouTube's icons (0.9.49):** YouTube's buttons (play and pause, full screen,
+  settings, like, share, a pop-up's ✕) draw icons fetched from `fonts.gstatic.com/s/i/` (Google's
+  icon service) and `www.gstatic.com/youtube/img/`. Refused, every button was blank. Both are YouTube
+  companion paths, as below; Google's fonts (`fonts.gstatic.com/s/<family>/`) and the rest of
+  gstatic.com stay out.
+- **Bars built into a picture (0.9.49):** a film letterboxed in a 16:9 frame (trailers often are)
+  left black bars in the small window, which took the frame's shape. While full screen or in the
+  small window, `fill.js` copies the shown video's frame into a 32 by 120 canvas every 1.5 s and
+  counts the rows black (no channel above 28) at the top and at the bottom; the smaller of the two,
+  as a share of the height, plus half a row. It counts once two copies agree, then only shrinks (a
+  lighter frame shows a dark scene wasn't bars). Below 3% or above 30% is none, and a black frame,
+  an upright picture or one that can't be read says nothing. Each new picture (`currentSrc`, size)
+  starts again. It goes with the size message as `bars`; `VideoWindow.ratio`, `videoInPage` and
+  `pageInWindow` take the picture between the bars, so the window has its shape and the page is
+  fitted so it covers the window, the bars outside. Full screen is unchanged.
+- **YouTube's watching check (0.9.48):** YouTube's player loads Google's BotGuard script from
+  `www.google.com/js/th/`. Refused, YouTube stopped each video after about a minute with "Something
+  went wrong. Refresh or try again later." (on the emulator, every time; reported on a Pixel).
+  `Pages.COMPANION_PAGES` gives a site a path on another host, for parts only: never a page, never
+  a frame, and not the rest of the host. YouTube, as a site or a single page on the list, gets that
+  path. `Settings.allHosts` adds the host for the connection rules, as for reCAPTCHA. Tested: with it,
+  a video played on past 1:37; without, the error within 80 seconds.
+- **Where a full-screen video sits (0.9.48):** on an upright screen (the phone kept upright,
+  auto-rotate off), a video that isn't zoomed to fill or in the small window is placed by the
+  browser: `fill.js` marks it `data-allowlist-place` ("centre", or "top" for a wide one when
+  Settings › Browser › Video › Wide videos at the top in full screen, `video-top`, is on, sent with
+  the fill message), and `fill.css`, under `@media (orientation: portrait)`, pins it to the screen,
+  whole (`object-fit: contain`), at that position, with the elements it sits in unable to hold it
+  (`data-allowlist-place-path`). YouTube, entering full screen this way, left the video where its
+  smaller player had put it, at the top. Turned sideways, nothing changes. The player's own controls
+  stay where the player puts them, as with zoom to fill.
+- **Long-press a link (0.9.37):** `ContentDelegate.onContextMenu` with an http(s) `linkUri` shows the
+  address, **Open in new tab** (behind the current one, in a temporary tab's own session when
+  pressed there), **Open in temporary tab** when that option is on, and **Copy link**. Nothing
+  shows for other elements, so text selection is unchanged.
+- **Video quality (0.9.37):** Settings › Browser › Video quality (`VideoQuality`, the
+  `video-quality` preference: 240p to 1080p or no limit, 360p by default). The guard's `quality.js`
+  runs at document start in every frame, connects for the choice, and answers players' size
+  questions: `MediaSource.isTypeSupported` with a width and height, and
+  `navigator.mediaCapabilities.decodingInfo`, are told larger sizes aren't supported (a size is
+  named by its shorter side or its width's 16:9 height, so upright and wide videos count right).
+  YouTube asks but chooses for itself, so when a video in its player (`.html5-video-player`) plays
+  larger than the choice, the script calls the player's `setPlaybackQualityRange` once for that
+  video with its best level at or below the choice. Below the choice YouTube keeps adapting, and a
+  higher pick in its own menu stands for that video. Forcing a level in every case was tried: it
+  stopped YouTube choosing lower when a device or connection needed it.
+- **Music:** a foreground media service with Android's media notification keeps a playing page
+  going when the screen locks. Its controls (also the picture-in-picture window's buttons) follow
+  the player that last started playing: another tab's player takes them only by starting, not by
+  sending its title or turning active, because a player paused by another one starting can still
+  send those afterwards and would take the controls back paused. Every start of the service
+  (`startForegroundService`) is answered with `startForeground`, paused or not, and with no player
+  left it stops only after that: otherwise Android ends the app 10 seconds later.
+- **Full-screen video in a window of its own:** `ContentDelegate.onFullScreen` lends the page's
+  session to `VideoActivity` (`FullScreenVideo` holds it while lent), opened over `MainActivity`
+  in the same task without an animation. Only that activity supports picture-in-picture, and when
+  it shrinks Android moves it to a task of its own (its own `taskAffinity`, so the launcher and
+  links still find the browser's task): the browser stays in recent apps, and its other tabs can
+  be used while the video plays. First the browser gives the page its whole screen as it always
+  did (`wholeScreen`: Android's bars and the address bar go), and the video window opens once that
+  has settled; the window takes the session only after its own GeckoView is laid out, so the page
+  moves between two views of the same size. Moved straight from the browser's normal view, YouTube
+  left full screen as it arrived. The page comes back when it leaves full screen (`takeBackVideo`:
+  Back, or its own button; a page that doesn't leave within 1.5 s is given back anyway), when the
+  small window's ✕ is pressed (the video pauses), when its tab is chosen in the browser (or the
+  note shown in its place, "Playing in the small window", is tapped), when the tab is closed or a
+  schedule closes the site, when its page crashes, or when Android closes the window. Typing an
+  address, Reload, Forward or the menu's Back on that tab bring it back first; the phone's Back on
+  the note leaves the browser and lets it play. One video at a time: another tab going full screen
+  pauses the one in the small window and takes its place. A temporary tab's video stays out of the
+  recent-apps screen, as the tab does. On the way between windows the page is kept running
+  (`setKeepActive`) so it isn't hidden for a moment, which would pause YouTube; the browser then
+  treats it as any page (hidden if it's off screen). Android 11 and earlier leave a window
+  expanded from the small window in its own task, so closing it brings the browser's task forward.
+  `MediaSession.Delegate.onFullscreen` gives the video's size, so a wide one turns the phone
+  sideways (`VideoWindow`) unless Android's auto-rotate is off (`ACCELEROMETER_ROTATION`, watched
+  while the video window is started so a change applies at once). The video window is black, and
+  so are the browser's root, window and the engine's clear colour while the video is away; after a
+  video the screen was turned for, they stay black until the screen has turned back, and the
+  browser shows its page colour again if it's used meanwhile. GeckoView marks a page inactive when
+  its surface goes, and sites such as YouTube pause then. While the video window is started and its
+  video plays, or it's the picture-in-picture window, `SessionPictureInPicture.setKeepActive` keeps
+  it running, so shrinking to the small window doesn't pause it. Background play: once the window
+  is stopped (the screen off) the page is made inactive (`pageOffScreen`), as any page off screen
+  is, whatever Settings › Music says, and nothing keeps it running until the window starts again.
+  Its sound goes on unless the site pauses itself then, as YouTube does for viewers without
+  Premium; the browser doesn't hide the screen being off to prevent that. Android 12 on enters the window by itself
+  (`setAutoEnterEnabled`), earlier versions from `onUserLeaveHint`. Before the window shrinks, the
+  GeckoView's `SurfaceView` is held at its full-screen size (`setFixedSize`), so Android scales the
+  picture and the page never sees its window get small: YouTube leaves full screen and pauses when
+  it does. The ✕ pauses the video and leaves full screen. Expanding lets the surface follow the layout again, but only once the GeckoView is laid out at nearly its held size
+  (`releaseWhenFull`, at most 1.5 s later), so the engine never gets the small window's size on the way back:
+  told that and then the full size at once, it could keep a picture too short for the screen.
+  While pinned, `VideoFill.pip` tells the full-screen documents, and `fill.js` marks the shown video
+  and every element it sits in (through shadow hosts); `fill.css` hides everything else, so the
+  small window shows only the video and not, say, YouTube's list of videos up next. There the
+  video is also pinned whole and centred (`object-fit: contain`), and the window has the video's
+  shape (`pipParams`, with the video's place on the screen as the source rectangle). Since the
+  surface stays at its full-screen size, `fitPipPage` lays the GeckoView out larger than the
+  window and centred, scaled evenly so the video covers the window (`VideoWindow.pageInWindow`):
+  no bars and nothing stretched. Leaving the window puts the layout back. In the window the
+  elements around the video lose any transform, filter, clip, containment or transparency (any of
+  which would hold the pinned video inside a moved or dimmed player), and the page behind is
+  black. `fill.js` reports the shown video's picture size (`videoWidth`/`videoHeight`, again on
+  `resize`), which the window's shape follows (`videoShape`). If the page leaves full screen while
+  the window is open, `fill.js` stays connected and keeps its marks until the window closes, and
+  the app keeps the video's size.
+- **Bars in full screen:** Android 12 on uses `BEHAVIOR_DEFAULT`, so one swipe up from the bottom is
+  the home gesture (and auto-enters picture-in-picture) instead of first revealing the bars and
+  handing the page the swipe. Bars revealed from the top overlay the video (the video window doesn't
+  pad for them) and are hidden after three seconds. They are hidden again as the small
+  window expands, and when the browser gets the focus back (`onWindowFocusChanged`).
+- **Zoom to fill:** in full screen, `VideoActivity.dispatchTouchEvent` feeds a `ScaleGestureDetector`
+  and cancels the page's touch when a second finger lands; spreading turns fill on, pinching turns
+  it off (the `video-fill` preference, `VideoFill`). The guard's `fill.js`, in every frame, connects
+  to the app only while its document is full screen, and marks the one video it shows (playing
+  first, else the largest, searching open and closed shadow roots). `fill.css`, a user-origin
+  stylesheet so its important rules outrank the page's inline styles, gives that video
+  `object-fit: cover` and pins it to the screen. The elements the video sits in are marked too and
+  lose any transform or containment, which would otherwise make the pinned video cover that element
+  rather than the screen: YouTube gives its player an empty transform, so a player box left smaller
+  than the screen (after the small window) showed as a black frame. Back from the small window,
+  `fill.js` also fires `resize` on the page, at the next frame and half a second later, so the
+  player measures itself again. While filling, the root no longer pads for the
+  display cutout (`fitCutout`; Android 9 to 14 also need the short-edges cutout mode), so every
+  pixel is used. Nothing announces it: no hint and no messages.
+- **Cookie notices** (Settings › Browser › Privacy › Hide cookie notices, `hide-cookie-notices`, on
+  by default, no restart): the guard's `consent.css` hides the boxes of well-known consent services
+  (OneTrust, Cookiebot, Didomi, Quantcast, Usercentrics, TrustArc, Sourcepoint, Funding Choices and
+  others) and `consent.js` finds any other notice by what it is: an element that floats over the
+  page (fixed, sticky or a dialog), reads as a cookie or consent notice (at most 2,500 characters)
+  and offers choices. It hides it, with whatever dims the page behind it and its scroll lock.
+  When it covers the page until a choice is made (aria-modal, a backdrop, or 40% of the screen),
+  it then presses the refusal it offers (`refuses`: Reject all, Necessary only and the like, never
+  Accept), since such a notice can hold back what the page does. Hidden first, it never fades out.
+  New page parts are checked as they're added, then the whole page 0.4 s after changes, for 30 s.
+  `CookieNotices` sends each page only whether it's on (`{"hide": …}`); nothing comes back.
+- **An ad in the small window:** while YouTube's player is marked `ad-showing`, `fill.css` shows a
+  small "Ad" in the small window's corner, since the window hides the player's own labels.
+- **Cleaner links when they open:** `MainActivity.betterAddress` asks `CleanLink.forOpening` in
+  `load` (typed and shared addresses) and in `onLoadRequest` (links and redirects), before the list
+  decides. The two Privacy switches (`skip-redirects`, `remove-tracking`, both on by default) are
+  read as each page opens, so they need no restart. Opening removes only identifiers: click ids and
+  share ids, not campaign tags, affiliate codes or `mkt_tok` (an email's unsubscribe page may need
+  it). The changed address is loaded instead and the request denied; if the next request within
+  ten seconds cleans to the same address again (a site adding the part back), it goes through.
+- **Copy clean link:** `CleanLink` removes click and campaign parameters (a list for every site and
+  a few per site, such as YouTube's `si`) and unwraps Google, Facebook, Instagram and YouTube
+  redirect links. The item appears only when cleaning changes the link: in the held-link menu, in
+  `PageSelection` (a `BasicSelectionActionDelegate` that adds it after Copy and turns off other
+  apps' text actions) and in the address bar's text menu.
+
+## Where things are
+
+| Path | What it is |
+|---|---|
+| `app/src/main/kotlin/com/example/allowlistbrowser/` | The app. The rule-deciding parts are plain Kotlin and unit-tested: `Allowlist`, `Pages`, `Policy`, `Settings`, `Pin`, `Waiting`, `ListFile`, `Requests`, `Verses`, `AddressText`; so are `FindPattern`, `ReaderText` and `Usage`/`StartOrder`. |
+| `CleanLink.kt`, `PageSelection.kt` | Copy clean link, and the menu over text selected on a page. |
+| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), its page script for Reader and Find across tabs (`page.js`), zoom to fill (`fill.js`, `fill.css`) and the video quality limit (`quality.js`). |
+| `app/src/main/assets/verses/verses.md` | The built-in verses. |
+| `app/src/main/assets/notices/` | About text and the engine's licence notices. The privacy policy is added at build time from `privacy.html` (one copy for the web page and the app). |
+| `app/src/test/` | Kotlin unit tests and the guard cache tests (`node --test app/src/test/js/guard.test.cjs`). |
+| `tools/` | Engine updates, licence inventory and notices, the release-key script. |
+
+## Building
+
+- `./dev.sh test`: unit tests. `./dev.sh build`: the personal debug APK for the emulator.
+- `./gradlew assemblePublicRelease`: the public APKs (arm64-v8a for most phones, armeabi-v7a for
+  32-bit phones, x86_64 for emulators), the same app in each, unsigned. `tools/sign-release.sh`
+  builds them signed: it asks for the key's password, checks it opens the key (three tries), shows
+  the certificate, and passes the password to Gradle in `ALLOWLIST_KEY_PASSWORD` for that one build
+  with the configuration cache off, so it's never written to disk. Where the key is comes from
+  `~/.allowlist-release/signing.properties` (`storeFile`, `keyAlias`; made once by
+  `tools/make-release-key.sh`). `./gradlew bundlePublicRelease`, run on its own, makes the Play bundle with
+  both ARM types (~171 MB to upload; Play sends a Pixel ~97 MB). Run `./gradlew lintPublicRelease`
+  before a release: 0 errors expected. GeckoView's experimental calls go through
+  `FullScreenVideo.keepActive`, which opts in.
+- `./update.sh` checks Mozilla for a newer GeckoView, updates, re-audits the licence inventory,
+  tests and builds.
+
+## Licences
+
+The original code is under the GNU GPL version 3 ([LICENSE](LICENSE)), with three additional terms
+and one additional permission in [NOTICE](NOTICE): keep the line naming the original, mark a changed
+version as not the original (its own name, icon and application ID), no right to the name or icon,
+and permission to combine the code with GeckoView and the listed runtime libraries. The app shows
+NOTICE's terms and the GPL under About and licences › Licence for this app
+(`assets/notices/app-licence.txt`, joined into screen-width paragraphs by `AppLicence.reflow`;
+`AppLicenceTest` keeps it in step with NOTICE). GeckoView is Mozilla's,
+under the MPL 2.0 with other bundled licences; its notices are in the app (About › Engine
+licences). `tools/preserve-engine-source.py` keeps the engine's exact source: Mozilla's release
+tarball when the engine was built from the release's revision, or, when Firefox for Android's build
+differs (162: one Android commit on top of desktop 162.0), the exact revision's archive from
+Mozilla's GitHub repository, whose header names the commit. `tools/verify-license-materials.py`
+requires every licence file the pinned engine bundles to appear in the notices. The Bible text is quoted under each publisher's terms and isn't part of the GPL
+grant.

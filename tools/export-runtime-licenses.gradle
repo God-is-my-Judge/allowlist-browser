@@ -1,0 +1,25 @@
+import groovy.json.JsonOutput
+allprojects { p ->
+    p.afterEvaluate {
+        if (p.path == ':app') {
+            p.tasks.register('exportRuntimeLicenseInputs') {
+                doLast {
+                    def cfg = p.configurations.getByName(System.getProperty('allowlist.license.configuration', 'releaseRuntimeClasspath'))
+                    def artifacts = cfg.resolvedConfiguration.resolvedArtifacts.collect { a ->
+                        [group: a.moduleVersion.id.group, name: a.moduleVersion.id.name,
+                         version: a.moduleVersion.id.version, classifier: a.classifier,
+                         type: a.type, file: a.file.absolutePath]
+                    }.sort { a, b -> "${a.group}:${a.name}" <=> "${b.group}:${b.name}" }
+                    def edges = cfg.incoming.resolutionResult.allDependencies.collect { d ->
+                        [from: d.from.id.displayName, requested: d.requested.displayName,
+                         selected: d.hasProperty('selected') ? d.selected.id.displayName : 'UNRESOLVED']
+                    }
+                    def dest = new File(System.getProperty('allowlist.license.output', new File(p.rootProject.projectDir, 'build/license-inputs.json').absolutePath))
+                    dest.parentFile.mkdirs()
+                    dest.text = JsonOutput.prettyPrint(JsonOutput.toJson([configuration: cfg.name, artifacts: artifacts, dependencies: edges])) + '\n'
+                    println("Exported ${artifacts.size()} runtime artifacts to ${dest}")
+                }
+            }
+        }
+    }
+}

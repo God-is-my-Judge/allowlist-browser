@@ -1,0 +1,57 @@
+package com.example.allowlistbrowser
+
+import com.example.allowlistbrowser.Allowlist.Entry
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class GeckoConfigTest {
+    private val hosts = Allowlist(listOf(Entry("wikipedia.org", subdomains = true), Entry("bücher.example"))).entries
+
+    @Test fun pacListsNormalizedHostsAndBlocksTheRest() {
+        val pac = GeckoConfig.pac(hosts)
+        assertTrue(pac.contains("e=['xn--bcher-kva.example']"))
+        assertTrue(pac.contains("s=['wikipedia.org']"))
+        assertTrue(pac.endsWith("return 'PROXY 127.0.0.1:9';}"))
+        assertFalse(pac.contains("\""))
+    }
+
+    @Test fun yamlHasNoDirectFallbackAndEncodesThePac() {
+        val y = GeckoConfig.yaml(hosts)
+        assertTrue(y.startsWith("prefs:\n"))
+        assertTrue(y.contains("  network.proxy.type: 2\n"))
+        assertTrue(y.contains("  network.proxy.failover_direct: false\n"))
+        assertTrue(y.contains("  network.proxy.allow_bypass: false\n"))
+        assertTrue(y.contains("  network.captive-portal-service.enabled: false\n"))
+        val pacLine = y.lines().first { it.contains("autoconfig_url") }
+        assertTrue(pacLine.contains("data:application/x-ns-proxy-autoconfig,function%20FindProxyForURL"))
+        assertFalse("nothing unencoded in the URL", pacLine.substringAfter(",").trimEnd('"').any { it in " '\"{};=" })
+    }
+
+    @Test fun anyHostWhenBlockingIsOff() {
+        assertTrue(GeckoConfig.pac(null).contains("return 'DIRECT';}"))
+    }
+
+    @Test fun explicitBlocksPrecedeConnectionsEvenWhenOtherHostsAreAllowed() {
+        val blocked = listOf(Entry("en.wikipedia.org"), Entry("bad.example", subdomains = true))
+        for (allowed in listOf(hosts, null)) {
+            val pac = GeckoConfig.pac(allowed, blocked)
+            assertTrue(pac.contains("e=['en.wikipedia.org'],s=['bad.example']"))
+            assertTrue(pac.indexOf("return 'PROXY 127.0.0.1:9';") in 0 until pac.indexOf("return 'DIRECT';"))
+        }
+    }
+
+    @Test fun scheduledDenialsPrecedeGeneralAccessInTheEngine() {
+        val group = TimeGroup("Sunday late", listOf(TimeWindow(setOf(java.time.DayOfWeek.SUNDAY),
+            java.time.LocalTime.of(23, 0), java.time.LocalTime.of(0, 30))))
+        val script = GeckoConfig.pac(hosts, generalAccess = group,
+            timedBlocks = listOf(group to listOf(Entry("quiet.example"))),
+            timedAllows = listOf(group to listOf(Entry("only-late.example"))))
+        val range = "(m>=10020&&m<=10079)||(m>=0&&m<=29)"
+        assertTrue(script.contains("if($range){var e=['quiet.example']"))
+        assertTrue(script.contains("if(!($range)){var e=['only-late.example']"))
+        val direct = script.indexOf("if($range)return 'DIRECT'")
+        assertTrue("both restriction branches run before allowing general access",
+            script.indexOf("only-late.example") in 1 until direct && script.indexOf("quiet.example") in 1 until direct)
+    }
+}

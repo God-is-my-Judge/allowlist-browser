@@ -1,0 +1,4 @@
+:root[data-allowlist-oled-enabled][data-allowlist-oled-solid],
+:root[data-allowlist-oled-enabled] [data-allowlist-oled-solid] {
+  background-color: #000 !important;
+}

@@ -1,0 +1,12 @@
+{
+  "url": "https://archive.mozilla.org/pub/firefox/releases/160.0/source/firefox-160.0.source.tar.xz",
+  "file": "legal/sources/firefox-160.0.source.tar.xz",
+  "bytes": 824465620,
+  "sha512": "9209a62de1ee83fe05750b77a439dc89280ebf738b5257d84af1a1faf2f4bbf505558feac126e71033c8de1a48265717c0341af4e855134e59d1b4b5b9dd820f",
+  "checksum_source": "https://archive.mozilla.org/pub/firefox/releases/160.0/SHA512SUMS",
+  "embedded_revision_metadata": {
+    "firefox-160.0/sourcestamp.txt": "20261104181552\nhttps://hg.mozilla.org/releases/mozilla-release/rev/d84e7a6936554efe26097d9d9b24a0e11330e630"
+  },
+  "expected_gecko_hg_revision": "d84e7a6936554efe26097d9d9b24a0e11330e630",
+  "exact_revision_match": true
+}
