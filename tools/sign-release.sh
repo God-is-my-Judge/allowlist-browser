@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the public release, signed with the release key. Run it yourself, in a terminal:
 #
-#   allowlist-browser/tools/sign-release.sh
+#   allowlist-browser/tools/sign-release.sh            # the APKs for GitHub and Obtainium
+#   allowlist-browser/tools/sign-release.sh --bundle   # the App Bundle (.aab) for Google Play
 #
 # It asks for the key's password and checks it opens the key before building (three tries), then
 # shows the certificate so you can see it's the right key. The password stays in this script's
@@ -12,6 +13,8 @@
 # (storeFile, keyAlias), or the file named by ALLOWLIST_SIGNING.
 set -euo pipefail
 cd "$(dirname "$0")/.."
+TASK=assemblePublicRelease; OUT=app/build/outputs/apk/public/release/
+if [ "${1:-}" = "--bundle" ]; then TASK=bundlePublicRelease; OUT=app/build/outputs/bundle/publicRelease/; shift; fi
 PROPS="${ALLOWLIST_SIGNING:-$HOME/.allowlist-release/signing.properties}"
 [ -r "$PROPS" ] || { echo "No $PROPS: make a key first with tools/make-release-key.sh." >&2; exit 1; }
 value() { sed -n "s/^[[:space:]]*$1[[:space:]]*[=:][[:space:]]*//p" "$PROPS" | tail -1; }
@@ -39,6 +42,6 @@ for try in 1 2 3; do
   echo "That password doesn't open the key. Try again ($left left)."
 done
 
-./gradlew --no-configuration-cache assemblePublicRelease "$@"
+./gradlew --no-configuration-cache "$TASK" "$@"
 unset ALLOWLIST_KEY_PASSWORD
-echo "Signed APKs: app/build/outputs/apk/public/release/"
+echo "Signed: $OUT"; ls -1 "$OUT" | grep -E "\.(apk|aab)$" || true
