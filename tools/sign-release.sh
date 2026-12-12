@@ -42,6 +42,11 @@ for try in 1 2 3; do
   echo "That password doesn't open the key. Try again ($left left)."
 done
 
+# Gradle needs the Android SDK: local.properties, ANDROID_HOME, or the usual place.
+if [ ! -f local.properties ] && [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Android/Sdk" ]; then
+  export ANDROID_HOME="$HOME/Android/Sdk"
+fi
+
 ./gradlew --no-configuration-cache "$TASK" "$@"
 unset ALLOWLIST_KEY_PASSWORD
 echo "Signed: $OUT"; ls -1 "$OUT" | grep -E "\.(apk|aab)$" || true

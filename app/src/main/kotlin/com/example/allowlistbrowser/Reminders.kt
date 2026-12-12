@@ -128,7 +128,7 @@ object Reminders {
     private fun everyday(withWait: Boolean, afterReset: Boolean) = Box("Set up your everyday browser",
         "Make Allowlist Browser your default browser for everyday links.",
         "Choose sites for work, study or daily life with your trusted partner. In Allowlist only, just approved sites and pages open. " +
-            "During general access hours, other sites can open too. Your Block list and each site’s own hours still apply.",
+            "During general access hours, other sites can open too. Your Block list and each site’s own hours will still apply.",
         NEAR, "This browser can only limit itself. Without added controls for the whole phone, keeping the boundary is up to you.",
         buildList {
             add(DefaultBrowser.TITLE to "In Android Settings, open Apps › Default apps › Browser app and choose Allowlist Browser. Try a link from a message.")
@@ -194,7 +194,7 @@ object Reminders {
     enum class Reading(val key: String, val moment: String, val box: Box) {
         GENERAL("general-access-reading", "When scheduled general access is first enabled",
             Box("During general access", "Other sites can open during the hours you chose.",
-                "Your Block list and each site’s own hours still apply. Outside general access hours, only your Allowlist opens.",
+                "Your Block list and each site’s own hours will still apply. Outside general access hours, only your Allowlist opens.",
                 SPIRIT, "You can pause general access in Settings & More.", scriptureLast = true)),
         GROUP("time-group-reading", "When time groups are first offered",
             Box("Make time for what matters",
