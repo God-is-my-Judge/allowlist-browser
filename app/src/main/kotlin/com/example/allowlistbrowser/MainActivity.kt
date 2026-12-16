@@ -137,7 +137,7 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var settings: Settings
     private lateinit var policy: Policy
-    private var generalPaused = false
+    private var generalPause: GeneralAccessPause = GeneralAccessPause.None
 
     private lateinit var root: LinearLayout
     private lateinit var tabsButton: Button
@@ -219,7 +219,7 @@ class MainActivity : Activity() {
             // check the open tabs and say again when the refused ones open.
             // "time-zone": Intent.EXTRA_TIMEZONE, named in the SDK from Android 11 and sent before it too.
             val zone = intent.getStringExtra("time-zone")?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
-            policy = if (zone != null) settings.policy(generalPaused, zone) else settings.policy(generalPaused)
+            policy = if (zone != null) settings.policy(generalPause, zone) else settings.policy(generalPause)
             for (tab in tabs) tab.blockedUrl?.takeIf { tab.blocked != null && !tab.unsafe && policy.pageProblem(it) != null }
                 ?.let { block(tab, shortly(it), url = it) }
             checkOpenTabs()
@@ -265,8 +265,8 @@ class MainActivity : Activity() {
         waiting = inEffect == null && counter != null
         settings = inEffect ?: Settings.starter.withPendingBlocks(store.pending())
         CountJob.keepCounting(this, counter != null)
-        generalPaused = store.generalAccessPaused()
-        policy = settings.policy(generalPaused)
+        generalPause = store.generalAccessPause()
+        policy = settings.policy(generalPause)
         bookmarks = store.bookmarks()
         webDownloads = BrowserDownloads(this, store, ::downloadAllowed)
         buildScreen()
@@ -345,12 +345,13 @@ class MainActivity : Activity() {
 
     /** Apply all saved filter changes together, including the engine proxy and the guard's cache. */
     private fun takeListChanges() {
+        val savedPause = store.generalAccessPause()
         if ((store.settings() ?: Settings.starter.withPendingBlocks(store.pending())) != settings) RestartActivity.restart(this)
         // Paused or resumed from Settings & More or Admin › Browser mode.
-        else if (store.generalAccessPaused() != generalPaused) {
-            generalPaused = store.generalAccessPaused()
+        else if (savedPause != generalPause) {
+            generalPause = savedPause
             if (settings.generalAccessGroup == null) return
-            policy = settings.policy(generalPaused)
+            policy = settings.policy(generalPause)
             checkOpenTabs()
             saveTabs()
             RestartActivity.restart(this)
@@ -481,7 +482,7 @@ class MainActivity : Activity() {
                     tab.blocked == null && backgroundAudio() && url != null && policy.allowsPage(url) &&
                     try {
                         val saved = store.settings() ?: Settings.starter.withPendingBlocks(store.pending())
-                        saved.policy(store.generalAccessPaused()).allowsPage(url)
+                        saved.policy(store.generalAccessPause()).allowsPage(url)
                     } catch (_: java.io.IOException) { false }
             }
             MediaService.playing = true
@@ -1209,8 +1210,8 @@ class MainActivity : Activity() {
         val config = java.io.File(filesDir, "gecko-config.yaml")
         config.writeText(GeckoConfig.yaml(
             if (settings.blockOtherSites) settings.allHosts() else null, enginePrefs(), settings.permanentBlockedSites(),
-            if (generalPaused) null else settings.group(settings.generalAccessGroup),
-            settings.scheduledBlockedSites(), settings.scheduledAllowedSites(), safeBrowsingOn(),
+            settings.group(settings.generalAccessGroup),
+            settings.scheduledBlockedSites(), settings.scheduledAllowedSites(), safeBrowsingOn(), generalPause,
         ))
         engineSettings = engineSignature()
         val rt = runtime(this, config.path, safeBrowsingOn())
@@ -1340,6 +1341,8 @@ class MainActivity : Activity() {
                 setProgress(session, progress.coerceAtLeast(LoadBar.REQUESTED))
             override fun onPageStop(session: GeckoSession, success: Boolean) {
                 setProgress(session, null, finished = true)
+                // tools/engine-smoke-test.sh reads this from debug builds to see a page really loaded.
+                if (isDebug() && session == tab.session) Log.i(TAG, "page stop: success=$success ${tab.url}")
                 if (success && session == tab.session) {
                     captureTabPreview(tab)
                     recordHistory(tab)
@@ -2509,7 +2512,7 @@ class MainActivity : Activity() {
         }
         if (!isOpen()) { drawWaiting(column); return }
         if (waiting) drawWaiting(column)
-        if (settings.generalAccessGroup != null) column.addView(small(settings.accessStatus(generalPaused)))
+        if (settings.generalAccessGroup != null) column.addView(small(settings.accessStatus(generalPause)))
         val usage = store.usage()
         val order = StartOrder.of(Ui.prefs(this).getString(StartOrder.PREF, null))
         // The section chosen in Settings first, then the others. Frequent learns from history:

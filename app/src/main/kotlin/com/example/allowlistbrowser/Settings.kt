@@ -64,16 +64,16 @@ data class Settings(
     fun usesStartingSites() = sites.toSet() == starter.sites.toSet() && pages.toSet() == starter.pages.toSet()
 
     fun policy(
-        generalPaused: Boolean = false,
+        pause: GeneralAccessPause = GeneralAccessPause.None,
         zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
-        now: () -> java.time.LocalDateTime = { java.time.LocalDateTime.now(zone) },
+        now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now(zone) },
     ): Policy =
         Policy(
             sites = sitesList(), resourcesToo = alsoAllowList(), blockOtherSites = blockOtherSites, pages = pagesList(),
             scoped = liveExtras().map { (owner, hosts) -> ownerTest(owner) to Allowlist(hosts) }, captcha = captcha,
             blockedSites = Allowlist(permanentBlockedSites()), blockedPages = Pages(permanentBlockedPages()),
             timed = timedEntries(hours), now = now, timedBlocks = timedEntries(blockHours),
-            generalAccess = group(generalAccessGroup), generalPaused = generalPaused, zone = zone,
+            generalAccess = group(generalAccessGroup), pause = pause,
         )
 
     fun group(name: String?) = timeGroups.firstOrNull { it.name == name }
@@ -168,11 +168,11 @@ data class Settings(
         timeGroups = pending.timeGroups.filter { it.name in pending.blockHours.values },
     )
 
-    fun accessStatus(paused: Boolean, at: java.time.LocalDateTime = java.time.LocalDateTime.now()): String =
+    fun accessStatus(pause: GeneralAccessPause, at: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): String =
         when {
             generalAccessGroup == null -> "Allowlist only"
-            paused -> "Allowlist only · general access paused"
-            group(generalAccessGroup)?.isOpen(at) == true -> "General access · $generalAccessGroup"
+            pause.activeAt(at.toInstant()) -> "Allowlist only · general access paused"
+            group(generalAccessGroup)?.isOpen(at.toLocalDateTime()) == true -> "General access · $generalAccessGroup"
             else -> "Allowlist only · outside scheduled hours"
         }
 

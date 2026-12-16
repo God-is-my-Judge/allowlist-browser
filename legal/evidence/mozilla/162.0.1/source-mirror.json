@@ -1,0 +1,16 @@
+{
+  "engine": "162.0.20261214154921",
+  "url": "https://archive.mozilla.org/pub/firefox/releases/162.0.1/source/firefox-162.0.1.source.tar.xz",
+  "file": "legal/sources/firefox-162.0.1.source.tar.xz",
+  "bytes": 827675080,
+  "sha512": "1346b00738c3e6ec2fc21203b1b82df9855b1642923cc05ac840d3af3d5301aba6ea44e1f85fd3bb21d6bfebe723a84415e748b93a993b4302820ec2b4ab5f1a",
+  "checksum_source": "https://archive.mozilla.org/pub/firefox/releases/162.0.1/SHA512SUMS",
+  "embedded_revision_metadata": {
+    "firefox-162.0.1/sourcestamp.txt": "20261214154921\nhttps://hg.mozilla.org/releases/mozilla-release/rev/fdd738b6e67272b321ff9d63b5fe032badd32d90"
+  },
+  "expected_revisions": [
+    "ce6adfe35a9021167733ceda961c17a59df8928b",
+    "fdd738b6e67272b321ff9d63b5fe032badd32d90"
+  ],
+  "exact_revision_match": true
+}

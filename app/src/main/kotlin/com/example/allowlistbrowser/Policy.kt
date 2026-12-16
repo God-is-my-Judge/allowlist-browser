@@ -1,6 +1,7 @@
 package com.example.allowlistbrowser
 
 import java.time.LocalDateTime
+import java.time.ZonedDateTime
 
 class TimedEntries(val group: TimeGroup, private val sites: Allowlist, private val pages: Pages) {
     fun matches(address: Allowlist.Address) = sites.allows(address) || pages.restricts(address)
@@ -36,12 +37,10 @@ class Policy(
     private val blockedSites: Allowlist = Allowlist(emptyList()),
     private val blockedPages: Pages = Pages(emptyList()),
     private val timed: List<TimedEntries> = emptyList(),
-    private val now: () -> LocalDateTime = { LocalDateTime.now() },
+    private val now: () -> ZonedDateTime = { ZonedDateTime.now() },
     private val timedBlocks: List<TimedEntries> = emptyList(),
     private val generalAccess: TimeGroup? = null,
-    private val generalPaused: Boolean = false,
-    /** The phone's time zone, for clock changes in [nextOpening]. */
-    private val zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+    private val pause: GeneralAccessPause = GeneralAccessPause.None,
 ) {
     private val companions = Allowlist(pages.companions() + Pages.companionsOfSites(sites.entries))
     private val companionPages = Pages(pages.companionPages() + Pages.companionPagesOfSites(sites.entries))
@@ -54,10 +53,11 @@ class Policy(
         return pageProblem(address, time())
     }
 
-    private fun pageProblem(address: Allowlist.Address, at: LocalDateTime?): String? {
+    private fun pageProblem(address: Allowlist.Address, at: ZonedDateTime?): String? {
         return restriction(address, at) ?: when {
             isListed(address) || generalIsOpen(at) -> null
-            generalAccess != null && !generalPaused -> "Outside general access hours."
+            generalAccess != null && at != null && pause.activeAt(at.toInstant()) -> "General access is paused."
+            generalAccess != null -> "Outside general access hours."
             else -> "Not on the list."
         }
     }
@@ -73,45 +73,34 @@ class Policy(
         return isListed(address) && restriction(address, time()) == null
     }
 
-    private fun generalIsOpen(at: LocalDateTime?) = !generalPaused && at != null && generalAccess?.isOpen(at) == true
+    private fun generalIsOpen(at: ZonedDateTime?) = at != null &&
+        generalAccess?.isOpen(at.toLocalDateTime()) == true && !pause.activeAt(at.toInstant())
 
     fun generalAccessOpen() = generalIsOpen(time())
 
     /**
      * Try only boundaries where an applicable rule can change. All matching restrictions still win.
-     * Times are the phone's wall clock in [zone]: a boundary inside the hour skipped when clocks go
-     * forward is tried at the first minute after the jump instead (or the next week's, if the rules
-     * are still closed then). In the hour repeated when clocks go back, the first one counts.
      */
     fun nextOpening(url: String): LocalDateTime? {
         val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
         val at = time() ?: return null
         if (pageProblem(address, at) == null) return null
         val groups = (timed + timedBlocks).filter { it.matches(address) }.map { it.group } +
-            listOfNotNull(generalAccess.takeUnless { generalPaused })
-        val ahead = groups.flatMap { it.weekMinutes }.flatMap { listOf(it.first, it.last + 1) }
-            .map { Math.floorMod(it - at.weekMinute() - 1, MINUTES_PER_WEEK) + 1 }
-            .distinct().sorted()
-        // Two weeks of boundaries, so one lost to a clock change still finds next week's.
-        return (ahead + ahead.map { it + MINUTES_PER_WEEK }).asSequence()
-            .map { realTime(at.withSecond(0).withNano(0).plusMinutes(it.toLong())) }
-            .filter { it > at }
-            .firstOrNull { pageProblem(address, it) == null }
+            listOfNotNull(generalAccess.takeUnless { pause == GeneralAccessPause.Manual || pause == GeneralAccessPause.UntilPin })
+        val opening = (pause as? GeneralAccessPause.UntilOpening)?.opening?.atZone(at.zone)
+        val candidates = scheduleBoundaries(groups, at) + listOfNotNull(opening?.takeIf { it.isAfter(at) })
+        return candidates.sorted().firstOrNull { pageProblem(address, it) == null }?.toLocalDateTime()
     }
-
-    /** [wall], or if the clocks skip it in [zone], the first wall time after the jump. */
-    private fun realTime(wall: LocalDateTime): LocalDateTime =
-        if (zone.rules.getValidOffsets(wall).isNotEmpty()) wall
-        else zone.rules.getTransition(wall)?.dateTimeAfter ?: wall
 
     /** A restriction takes precedence over every matching allow rule. */
     fun restriction(url: String): String? =
         Allowlist.parseAddress(url, assumeHttps = false)?.let { restriction(it) }
 
-    private fun restriction(address: Allowlist.Address, at: LocalDateTime? = time()): String? {
+    private fun restriction(address: Allowlist.Address, at: ZonedDateTime? = time()): String? {
         if (blockedSites.allows(address) || blockedPages.restricts(address)) return "On the block list."
-        if (at != null && timedBlocks.any { it.matches(address) && it.group.isOpen(at) }) return "On the block list during these hours."
-        val closed = at?.let { t -> timed.firstOrNull { it.matches(address) && !it.group.isOpen(t) } }
+        val wall = at?.toLocalDateTime() ?: return null
+        if (timedBlocks.any { it.matches(address) && it.group.isOpen(wall) }) return "On the block list during these hours."
+        val closed = timed.firstOrNull { it.matches(address) && !it.group.isOpen(wall) }
         return closed?.let { "Outside the hours for ${it.group.name}." }
     }
 
@@ -146,7 +135,7 @@ class Policy(
         if (url == "about:blank" || url == "about:srcdoc") !topRestricted(top, time())
         else allowsEmbedded(url, top, frame = true)
 
-    private fun topRestricted(top: String?, at: LocalDateTime?): Boolean {
+    private fun topRestricted(top: String?, at: ZonedDateTime?): Boolean {
         if (blockedSites.entries.isEmpty() && blockedPages.entries.isEmpty() && at == null) return false
         val address = top?.let { Allowlist.parseAddress(it, assumeHttps = false) } ?: return false
         return restriction(address, at) != null ||

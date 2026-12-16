@@ -46,7 +46,7 @@ class TimeRulesTest {
         val late = TimeGroup("Late", listOf(window("17:00", "21:00", DayOfWeek.MONDAY)))
         var now = at("2026-11-23T15:30")
         val policy = saved.copy(timeGroups = saved.timeGroups + late)
-            .assigning(Settings.show(site), afterSchool).assigning(page.url, late).policy { now }
+            .assigning(Settings.show(site), afterSchool).assigning(page.url, late).policy { now.atZone(java.time.ZoneOffset.UTC) }
         assertTrue(policy.allowsPage("https://www.example.org/"))
         assertFalse(policy.allowsPage(page.url))
         assertEquals("Outside the hours for Late.", policy.restriction(page.url))
@@ -59,7 +59,7 @@ class TimeRulesTest {
     }
 
     @Test fun aScheduledPageStaysRestrictedUnderAnAlwaysAllowedSite() {
-        val policy = saved.assigning(page.url, weekend).policy { at("2026-11-23T16:00") }
+        val policy = saved.assigning(page.url, weekend).policy { at("2026-11-23T16:00").atZone(java.time.ZoneOffset.UTC) }
         assertFalse(policy.allowsPage(page.url + "/one?view=summary"))
         assertFalse(policy.allowsPage("https://www.example.org/%6cessons"))
         assertFalse(policy.allowsPart("https://www.example.org:8443//lessons;view=one"))
@@ -70,7 +70,7 @@ class TimeRulesTest {
 
     @Test fun closedTimeRulesApplyToWebSocketsAndPartsFromAClosedTopPage() {
         val policy = saved.assigning(Settings.show(site), afterSchool).copy(blockOtherSites = false)
-            .policy { at("2026-11-23T20:00") }
+            .policy { at("2026-11-23T20:00").atZone(java.time.ZoneOffset.UTC) }
         assertFalse(policy.allowsPart("wss://www.example.org/socket"))
         assertFalse(policy.allowsPart("https://media.example.net/file", top = page.url))
         assertFalse(policy.allowsFrame("about:srcdoc", top = page.url))

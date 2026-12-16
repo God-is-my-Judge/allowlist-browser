@@ -88,11 +88,11 @@ class WaitingTest {
         store.settingsAt(Clock(49 * h, 1))
         val pin = Pin.create("2468")
         store.save(pin)
-        store.setGeneralAccessPaused(true)
+        store.setGeneralAccessPause(GeneralAccessPause.Manual)
         store.upgrade(Clock(50 * h, 1), waitOnFreshInstall = false)
         assertEquals(list, store.settings())
         assertEquals(pin, store.pin())
-        assertTrue(store.generalAccessPaused())
+        assertEquals(GeneralAccessPause.Manual, store.generalAccessPause())
         assertNull(store.tick(Clock(50 * h, 1)))
     }
 
@@ -123,7 +123,7 @@ class WaitingTest {
         store.upgrade(start, waitOnFreshInstall = false)
         store.saveList(list, start)
         store.save(pin)
-        store.setGeneralAccessPaused(true)
+        store.setGeneralAccessPause(GeneralAccessPause.Manual)
         store.noticeShown("install", 0)
         store.noticeShown("open", 0)
         store.beginResetWait(start)
@@ -131,7 +131,7 @@ class WaitingTest {
         assertNull(store.settingsAt(start))
         assertEquals(list, store.pending())
         assertEquals(pin, store.pin())
-        assertTrue(store.generalAccessPaused())
+        assertEquals(GeneralAccessPause.Manual, store.generalAccessPause())
         val tomorrow = Clock(25 * h, 1)
         store.beginResetWait(tomorrow)
         val counter = store.tick(tomorrow)!!

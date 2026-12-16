@@ -61,7 +61,26 @@ VERSIONS = {
         'revisions': ['28eab01ab96ba4885f9f693a946bf027b7d15658',
                       '9fa68de01c402c443a7c85fd9b4d5f6ca3405a07'],
     },
+    # Firefox 162.0.1 build1 (fetched 15 Dec 2026): tags FIREFOX_162_0_1_RELEASE and
+    # FIREFOX-ANDROID_162_0_1_RELEASE both point at git ce6adfe3, the commit the engine reports, so
+    # Mozilla's 162.0.1 source tarball is this exact revision. Its sourcestamp.txt (build
+    # 20261214154921, the engine's) names hg fdd738b6, which Lando maps to ce6adfe3
+    # (evidence/mozilla/162.0.1/hg2git-lando.json).
+    '162.0.20261214154921': {
+        'release': '162.0.1',
+        'sums': 'legal/evidence/mozilla/162.0.1/SHA512SUMS',        # fetched 15 Dec 2026
+        'evidence': 'legal/evidence/mozilla/162.0.1',
+        'revisions': ['ce6adfe35a9021167733ceda961c17a59df8928b',
+                      'fdd738b6e67272b321ff9d63b5fe032badd32d90'],
+    },
 }
+
+# Versions mapped automatically by tools/map-engine-source.py (the simple case only).
+# A hand-reviewed entry above wins over an automatic one.
+auto = root / 'legal/engine-source-mappings.json'
+if auto.exists():
+    for k, m in json.loads(auto.read_text()).items():
+        VERSIONS.setdefault(k, m)
 
 pinned = re.search(r'org\.mozilla\.geckoview:geckoview:([0-9.]+)', (root / 'app/build.gradle.kts').read_text()).group(1)
 if pinned not in VERSIONS:

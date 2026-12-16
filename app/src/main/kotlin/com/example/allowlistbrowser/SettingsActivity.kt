@@ -36,6 +36,7 @@ import org.mozilla.geckoview.StorageController
 import java.io.IOException
 import java.time.DayOfWeek
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.TextStyle
 import kotlin.concurrent.thread
 
@@ -399,26 +400,7 @@ class SettingsActivity : Activity() {
                 finish()
             })
         }
-        if (s.generalAccessGroup != null) {
-            val paused = store.generalAccessPaused()
-            val label = if (paused) "Resume scheduled access" else "Switch to allowlist only"
-            val pinToResume = store.requireResumePin() && !unlocked
-            val note = when {
-                paused && pinToResume -> "PIN required"
-                pinToResume -> "Keeps the saved schedule · resuming needs the PIN"
-                else -> "Keeps the saved schedule"
-            }
-            addView(destination(label, note) {
-                // A pause the PIN has to undo is confirmed first, so a stray tap can't start one.
-                if (paused || !pinToResume) setPaused(!paused, ::finish)
-                else settingsDialog().setTitle("Switch to allowlist only?")
-                    .setMessage("Only the allowlist opens until general access is resumed with the PIN. " +
-                        "The saved schedule is kept.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Switch") { _, _ -> setPaused(true, ::finish) }
-                    .show()
-            })
-        }
+        s.group(s.generalAccessGroup)?.let { addView(pauseControls(it, ::finish)) }
         waitingBox()?.let {
             addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) })
         }
@@ -429,7 +411,7 @@ class SettingsActivity : Activity() {
     /** The list the browser is using now: during the first 48 hours, the starting list with any blocks. */
     private fun activeList() = store.settingsAt(waitingClock()) ?: Settings.starter.withPendingBlocks(store.pending())
 
-    private fun currentPolicy(): Policy = activeList().policy(store.generalAccessPaused())
+    private fun currentPolicy(): Policy = activeList().policy(store.generalAccessPause())
 
     private fun historySection() = column().apply {
         val prefs = Ui.prefs(this@SettingsActivity)
@@ -886,6 +868,9 @@ class SettingsActivity : Activity() {
                 pin.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { attempt(); true } else false }
                 box.addView(text(if (downloadsAfterUnlock) "Enter the PIN to turn downloads back on."
                     else "Enter the PIN to open Admin and change the lists.", 15f))
+                if (store.generalAccessPause() == GeneralAccessPause.UntilPin) {
+                    box.addView(text("Entering the correct PIN also resumes the general access schedule.", 15f))
+                }
                 box.addView(LinearLayout(this).apply {
                     gravity = Gravity.CENTER_VERTICAL
                     addView(pin, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
@@ -1009,7 +994,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun accessStatus(s: Settings) = if (store.tick(waitingClock()) != null) "Allowlist only · first-install wait"
-        else s.accessStatus(store.generalAccessPaused())
+        else s.accessStatus(store.generalAccessPause())
 
     /**
      * Browser mode: allowlist only, or scheduled general access (off-list sites also open during
@@ -1031,19 +1016,16 @@ class SettingsActivity : Activity() {
             }
         })
         if (groupName != null) {
-            box.addView(switch("Require the PIN to resume general access", store.requireResumePin()) {
+            box.addView(switch("Require the PIN for a manual resume", store.requireResumePin()) {
                 if (runCatching { store.setRequireResumePin(it) }.isFailure) toast("Couldn’t save the change.")
                 draw()
             })
             box.addView(heading("Schedule"))
             box.addView(row(groupName, s.group(groupName)?.windows?.joinToString("\n", transform = ::windowLabel).orEmpty(),
                 Ui.button(this, "Change") { pickGeneralGroup(s, groupName) }.apply { contentDescription = "Change the general access time group" }))
-            val paused = store.generalAccessPaused()
-            box.addView(heading(if (paused) "Paused" else "Pause for now"))
-            box.addView(text(if (paused) "General access is paused: only the allowlist opens until the schedule is resumed."
-                else "Anyone can pause from Settings & More. The pause lasts across restarts. " +
-                    if (store.requireResumePin()) "Resuming requires the PIN." else "Anyone can resume the schedule.", 15f))
-            box.addView(Ui.button(this, if (paused) "Resume general access" else "Pause general access") { setPaused(!paused) })
+            box.addView(heading("Pause general access"))
+            box.addView(text("A pause keeps your allowlist and saved schedule.", 15f))
+            s.group(groupName)?.let { box.addView(pauseControls(it) { draw() }) }
         }
         box.addView(Ui.foldText(this, "What still applies", "In either mode, blocks always win, and an entry with its own " +
             "hours opens only during them. " +
@@ -1090,13 +1072,105 @@ class SettingsActivity : Activity() {
         Reminders.gate(dialog, tick)
     }
 
-    private fun setPaused(paused: Boolean, saved: () -> Unit = { draw() }) {
-        if (!paused && store.requireResumePin() && !unlocked) {
-            openScreen(Screen.MODE)
-            return
+    private fun pauseControls(group: TimeGroup, saved: () -> Unit): View = column().apply {
+        val now = ZonedDateTime.now()
+        val pause = store.generalAccessPause().takeIf { it.activeAt(now.toInstant()) } ?: GeneralAccessPause.None
+        fun action(label: String, note: String, click: () -> Unit) = addView(destination(label, note, click))
+        fun pinOption() = action("Pause until PIN entry", "Only the allowlist opens until someone enters the PIN.") {
+            confirmPinPause()
         }
+        when (pause) {
+            GeneralAccessPause.None -> {
+                if (group.isOpen(now.toLocalDateTime()) && group.nextOpening(now) != null) {
+                    action("Pause until next opening", "Use the allowlist for the rest of this scheduled time.") {
+                        confirmTimedPause(group, saved)
+                    }
+                }
+                pinOption()
+                if (!store.requireResumePin()) action("Pause until manually resumed", "Anyone can resume the saved schedule.") {
+                    savePause(GeneralAccessPause.Manual, saved)
+                }
+            }
+            is GeneralAccessPause.UntilOpening -> {
+                val local = pause.opening.atZone(now.zone).toLocalDateTime()
+                addView(text("General access is paused. " + Ui.nextOpening(this@SettingsActivity, local), 15f))
+                pinOption()
+            }
+            GeneralAccessPause.UntilPin -> action("Enter PIN to resume schedule", "General access stays off until the PIN is entered.") {
+                unlocked = false
+                openScreen(Screen.MODE)
+            }
+            GeneralAccessPause.Manual -> {
+                val needsPin = store.requireResumePin() && !unlocked
+                action("Resume scheduled access", if (needsPin) "PIN required" else "Return to the saved hours.") {
+                    if (store.requireResumePin() && !unlocked) openScreen(Screen.MODE)
+                    else if (store.generalAccessPause() == GeneralAccessPause.Manual) savePause(GeneralAccessPause.None, saved)
+                    else draw()
+                }
+                if (!store.requireResumePin()) pinOption()
+            }
+        }
+
+        // Refresh these controls if Settings stays on screen across an opening or closing time.
+        val next = when (pause) {
+            is GeneralAccessPause.UntilOpening -> pause.opening
+            GeneralAccessPause.None -> scheduleBoundaries(listOf(group), now).firstOrNull {
+                group.isOpen(it.toLocalDateTime()) != group.isOpen(now.toLocalDateTime())
+            }?.toInstant()
+            else -> null
+        }
+        if (next != null) {
+            val refresh = Runnable { if (isAttachedToWindow && !choosingPin) draw() }
+            postDelayed(refresh, (next.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1L))
+            addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
+                override fun onViewAttachedToWindow(v: View) = Unit
+                override fun onViewDetachedFromWindow(v: View) { removeCallbacks(refresh) }
+            })
+        }
+    }
+
+    private fun confirmTimedPause(group: TimeGroup, saved: () -> Unit) {
+        val now = ZonedDateTime.now()
+        val opening = group.nextOpening(now)
+        if (!group.isOpen(now.toLocalDateTime()) || opening == null) { draw(); return }
+        val body = column().apply {
+            setPadding(dp(22), dp(8), dp(22), dp(4))
+            addView(text("Only the allowlist will open during the pause. Choose when general access can resume.", 16f))
+        }
+        val dialog = settingsDialog().setTitle("How long should general access stay off?")
+            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton("Cancel", null).create()
+        body.addView(destination("At the next scheduled opening", Ui.nextOpening(this, opening.toLocalDateTime())) {
+            dialog.dismiss()
+            val confirmed = ZonedDateTime.now()
+            if (store.generalAccessPause().activeAt(confirmed.toInstant()) ||
+                !group.isOpen(confirmed.toLocalDateTime()) || group.nextOpening(confirmed) != opening) {
+                draw()
+                return@destination
+            }
+            savePause(GeneralAccessPause.UntilOpening(opening.toInstant()), saved)
+        })
+        body.addView(destination("Only after PIN entry", "Keep future openings paused until someone enters the PIN.") {
+            dialog.dismiss()
+            savePause(GeneralAccessPause.UntilPin, ::finish)
+        })
+        dialog.show()
+    }
+
+    private fun confirmPinPause() {
+        settingsDialog().setTitle("Keep general access off until PIN entry?")
+            .setMessage("Only the allowlist will open, even during scheduled hours. The next time someone enters the correct PIN, the saved schedule will resume.")
+            .setNegativeButton("Cancel", null)
+            .setPositiveButton("Pause until PIN entry") { _, _ -> savePause(GeneralAccessPause.UntilPin, ::finish) }
+            .show()
+    }
+
+    private fun savePause(pause: GeneralAccessPause, saved: () -> Unit) {
         try {
-            store.setGeneralAccessPaused(paused)
+            if (!store.setGeneralAccessPause(pause)) {
+                toast("General access is paused until the PIN is entered.")
+                draw()
+                return
+            }
         } catch (_: Exception) {
             toast("Couldn't save the change.")
             return
@@ -1134,7 +1208,7 @@ class SettingsActivity : Activity() {
     private fun pickGeneralGroup(s: Settings, current: String?, optOut: Boolean = false) {
         fun commitSchedule() {
             saveSafeBrowsingOptOut(optOut)
-            try { store.setGeneralAccessPaused(false) } catch (_: Exception) { }
+            try { store.setGeneralAccessPause(GeneralAccessPause.None) } catch (_: Exception) { }
         }
         fun schedule(updated: Settings, group: TimeGroup) = updated.copy(generalAccessGroup = group.name)
         if (s.timeGroups.isEmpty()) {

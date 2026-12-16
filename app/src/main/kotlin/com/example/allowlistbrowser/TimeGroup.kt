@@ -1,8 +1,10 @@
 package com.example.allowlistbrowser
 
 import java.time.DayOfWeek
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 import java.util.Locale
 
@@ -73,6 +75,12 @@ data class TimeGroup(val name: String, val windows: List<TimeWindow>) {
         return weekMinutes.any { minute in it }
     }
 
+    /** Adjacent and overlapping windows count as a single stretch of access. */
+    fun nextOpening(after: ZonedDateTime): ZonedDateTime? =
+        scheduleBoundaries(listOf(this), after).firstOrNull {
+            isOpen(it.toLocalDateTime()) && !isOpen(it.minusNanos(1).toLocalDateTime())
+        }
+
     fun problem(): String? {
         if (name.isBlank() || name != name.trim() || name.length > 80 || name.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
             return "Enter a group name of 1 to 80 characters on one line."
@@ -83,3 +91,27 @@ data class TimeGroup(val name: String, val windows: List<TimeWindow>) {
 }
 
 internal fun LocalDateTime.weekMinute(): Int = (dayOfWeek.value - 1) * MINUTES_PER_DAY + toLocalTime().minuteOfDay()
+
+/** Real instants at which weekly hours can change. Two weeks covers a window lost to a clock jump. */
+internal fun scheduleBoundaries(groups: List<TimeGroup>, after: ZonedDateTime): List<ZonedDateTime> {
+    if (groups.isEmpty()) return emptyList()
+    val monday = after.toLocalDate().minusDays(after.dayOfWeek.value - 1L).atStartOfDay()
+    val end = after.plusWeeks(2)
+    val candidates = sortedSetOf<Instant>()
+    val minutes = groups.flatMap { it.weekMinutes }.flatMap { listOf(it.first, it.last + 1) }.distinct()
+    val rules = after.zone.rules
+    for (week in 0L..2L) {
+        for (minute in minutes) {
+            val wall = monday.plusWeeks(week).plusMinutes(minute.toLong())
+            // A repeated wall time occurs at both offsets. A skipped time never occurs.
+            for (offset in rules.getValidOffsets(wall)) candidates.add(wall.toInstant(offset))
+        }
+    }
+    // A clock jump itself can enter or leave a window, even between two named boundaries.
+    var transition = rules.nextTransition(after.toInstant())
+    while (transition != null && transition.instant <= end.toInstant()) {
+        candidates.add(transition.instant)
+        transition = rules.nextTransition(transition.instant)
+    }
+    return candidates.filter { it > after.toInstant() && it <= end.toInstant() }.map { it.atZone(after.zone) }
+}

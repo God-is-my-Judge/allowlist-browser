@@ -5,6 +5,8 @@ import java.nio.file.Files
 import java.time.DayOfWeek
 import java.time.LocalDateTime
 import java.time.LocalTime
+import java.time.ZoneOffset
+import java.time.ZonedDateTime
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -68,22 +70,103 @@ class GeneralAccessTest {
     }
 
     @Test fun pausingAndResumingOnlyAffectsThePreapprovedGeneralSchedule() {
-        assertFalse(settings.policy(generalPaused = true) { at("15:30") }.allowsPage("https://new.example/"))
-        assertTrue(settings.policy(generalPaused = true) { at("15:30") }.allowsPage("https://listed.example/"))
-        assertFalse(settings.policy(generalPaused = true) { at("16:30") }.allowsPage(page.page.url))
-        assertTrue(settings.policy(generalPaused = false) { at("15:30") }.allowsPage("https://new.example/"))
-        assertFalse(settings.policy(generalPaused = false) { at("20:00") }.allowsPage("https://new.example/"))
+        assertFalse(settings.policy(GeneralAccessPause.Manual) { at("15:30") }.allowsPage("https://new.example/"))
+        assertTrue(settings.policy(GeneralAccessPause.Manual) { at("15:30") }.allowsPage("https://listed.example/"))
+        assertFalse(settings.policy(GeneralAccessPause.Manual) { at("16:30") }.allowsPage(page.page.url))
+        assertTrue(settings.policy(GeneralAccessPause.None) { at("15:30") }.allowsPage("https://new.example/"))
+        assertFalse(settings.policy(GeneralAccessPause.None) { at("20:00") }.allowsPage("https://new.example/"))
+    }
+
+    @Test fun temporaryPauseEndsOnlyAtTheNextDistinctOpening() {
+        val group = general.copy(windows = general.windows + listOf(
+            TimeWindow(setOf(DayOfWeek.MONDAY), LocalTime.parse("17:30"), LocalTime.parse("19:00")),
+            TimeWindow(setOf(DayOfWeek.MONDAY), LocalTime.parse("19:00"), LocalTime.parse("20:00")),
+            TimeWindow(setOf(DayOfWeek.MONDAY), LocalTime.parse("21:00"), LocalTime.parse("22:00")),
+        ))
+        var now = at("15:30")
+        val opening = group.nextOpening(now)!!
+        assertEquals(at("21:00"), opening)
+        val pause = GeneralAccessPause.UntilOpening(opening.toInstant())
+        val configured = settings.replacingGroup(general, group)
+        val policy = configured.policy(pause) { now }
+        val offList = "https://new.example/"
+        for (minute in listOf("15:30", "18:00", "19:00", "20:59:59")) {
+            now = at(minute)
+            assertFalse(policy.allowsPage(offList))
+            assertFalse(policy.allowsFrame(offList, "https://listed.example/"))
+            assertFalse(policy.allowsPart(offList, "https://listed.example/"))
+            assertTrue(policy.allowsPage("https://listed.example/"))
+            assertEquals(opening.toLocalDateTime(), policy.nextOpening(offList))
+        }
+        now = opening
+        assertTrue(policy.allowsPage(offList))
+        assertFalse(policy.allowsPage("https://sub.never.example/"))
+        now = at("22:00")
+        assertFalse(policy.generalAccessOpen())
+    }
+
+    @Test fun overnightAndClockChangesFindTheNextActualOpening() {
+        val overnight = TimeGroup("Night", listOf(TimeWindow(setOf(DayOfWeek.SUNDAY),
+            LocalTime.parse("23:00"), LocalTime.parse("01:00"))))
+        val sunday = ZonedDateTime.parse("2026-11-29T23:10Z")
+        assertEquals(ZonedDateTime.parse("2026-12-06T23:00Z"), overnight.nextOpening(sunday))
+        val zone = java.time.ZoneId.of("America/Los_Angeles")
+        val repeated = overnight.copy(windows = listOf(TimeWindow(setOf(DayOfWeek.SUNDAY),
+            LocalTime.parse("01:10"), LocalTime.parse("01:20"))))
+        val first = LocalDateTime.parse("2027-11-07T01:15").atZone(zone).withEarlierOffsetAtOverlap()
+        val second = LocalDateTime.parse("2027-11-07T01:10").atZone(zone).withLaterOffsetAtOverlap()
+        assertEquals(second, repeated.nextOpening(first))
+        var now = first
+        val paused = settings.replacingGroup(general, repeated).policy(GeneralAccessPause.UntilOpening(second.toInstant())) { now }
+        assertFalse(paused.generalAccessOpen())
+        now = second
+        assertTrue(paused.generalAccessOpen())
+        val alwaysOpen = TimeGroup("All week", listOf(
+            TimeWindow(DayOfWeek.values().toSet(), LocalTime.MIDNIGHT, LocalTime.NOON),
+            TimeWindow(DayOfWeek.values().toSet(), LocalTime.NOON, LocalTime.MIDNIGHT)))
+        assertNull(alwaysOpen.nextOpening(sunday))
+    }
+
+    @Test fun timedPauseSurvivesRestartAndCanBeExtendedUntilTheNextCorrectPin() {
+        val folder = Files.createTempDirectory("allowlist-timed-pause").toFile()
+        try {
+            val store = Store(folder)
+            val clock = { Waiting.Clock(1_000_000L, 1) }
+            store.save(Pin.create("2468"))
+            val deadline = at("15:00").plusWeeks(1)
+            val pause = GeneralAccessPause.UntilOpening(deadline.toInstant())
+            store.setGeneralAccessPause(pause)
+            assertEquals(pause, Store(folder).generalAccessPause())
+            store.checkPin("2468", clock)
+            assertEquals(pause, store.generalAccessPause())
+            store.setRequireResumePin(false)
+            store.setGeneralAccessPause(GeneralAccessPause.UntilPin)
+            val reopened = Store(folder)
+            assertFalse(reopened.setGeneralAccessPause(pause))
+            assertFalse(reopened.setGeneralAccessPause(GeneralAccessPause.None))
+            assertFalse(reopened.setGeneralAccessPause(GeneralAccessPause.Manual))
+            assertFalse(settings.policy(reopened.generalAccessPause()) { deadline }.generalAccessOpen())
+            assertTrue(reopened.checkPin("0000", clock) is Pin.Result.Wrong)
+            assertEquals(GeneralAccessPause.UntilPin, reopened.generalAccessPause())
+            assertTrue(reopened.checkPin("2468", clock) is Pin.Result.Right)
+            assertEquals(GeneralAccessPause.None, Store(folder).generalAccessPause())
+            assertFalse(settings.policy(reopened.generalAccessPause()) { at("20:00") }.generalAccessOpen())
+            java.io.File(folder, "general-access-paused.txt").writeText("until ?")
+            assertEquals(GeneralAccessPause.UntilPin, reopened.generalAccessPause())
+        } finally {
+            folder.deleteRecursively()
+        }
     }
 
     @Test fun nextOpeningUsesTheFirstBoundaryWhereAllMatchingRulesAllowThePage() {
         val now = at("16:20").withSecond(42)
         val p = settings.policy { now }
-        assertEquals(at("17:00"), p.nextOpening(page.page.url))
-        assertEquals(at("17:00"), p.nextOpening("https://foo.games.example/"))
+        assertEquals(at("17:00").toLocalDateTime(), p.nextOpening(page.page.url))
+        assertEquals(at("17:00").toLocalDateTime(), p.nextOpening("https://foo.games.example/"))
         assertNull(p.nextOpening("https://sub.never.example/"))
         assertNull(p.nextOpening("https://new.example/"))
-        assertNull(settings.policy(generalPaused = true) { now }.nextOpening("https://new.example/"))
-        assertEquals(at("15:00").plusWeeks(1), settings.policy { at("18:01") }.nextOpening("https://new.example/"))
+        assertNull(settings.policy(GeneralAccessPause.Manual) { now }.nextOpening("https://new.example/"))
+        assertEquals(at("15:00").plusWeeks(1).toLocalDateTime(), settings.policy { at("18:01") }.nextOpening("https://new.example/"))
     }
 
     @Test fun searchOnlyConvertsPlainQueriesDuringGeneralAccess() {
@@ -111,7 +194,7 @@ class GeneralAccessTest {
         time = at("17:30")
         assertTrue(p.allowsDownload("https://foo.games.example/file.pdf"))
         assertTrue(p.allowsDownload("https://news.example/file.pdf"))
-        assertFalse(settings.policy(generalPaused = true) { at("15:30") }.allowsDownload("https://new.example/file.pdf"))
+        assertFalse(settings.policy(GeneralAccessPause.Manual) { at("15:30") }.allowsDownload("https://new.example/file.pdf"))
         assertFalse(p.allowsDownload("not an address"))
     }
 
@@ -143,14 +226,14 @@ class GeneralAccessTest {
         val folder = Files.createTempDirectory("allowlist-pause").toFile()
         try {
             val first = Store(folder)
-            assertFalse(first.generalAccessPaused())
-            first.setGeneralAccessPaused(true)
+            assertEquals(GeneralAccessPause.None, first.generalAccessPause())
+            first.setGeneralAccessPause(GeneralAccessPause.Manual)
             first.save(settings)
             val next = Store(folder)
-            assertTrue(next.generalAccessPaused())
-            assertFalse(next.settings()!!.policy(next.generalAccessPaused()) { at("15:30") }.allowsPage("https://new.example/"))
-            next.setGeneralAccessPaused(false)
-            assertFalse(Store(folder).generalAccessPaused())
+            assertEquals(GeneralAccessPause.Manual, next.generalAccessPause())
+            assertFalse(next.settings()!!.policy(next.generalAccessPause()) { at("15:30") }.allowsPage("https://new.example/"))
+            next.setGeneralAccessPause(GeneralAccessPause.None)
+            assertEquals(GeneralAccessPause.None, Store(folder).generalAccessPause())
         } finally {
             folder.deleteRecursively()
         }
@@ -210,21 +293,21 @@ class GeneralAccessTest {
         val night = TimeGroup("Night", listOf(TimeWindow(setOf(DayOfWeek.SUNDAY), LocalTime.parse("02:10"), LocalTime.parse("02:20"))))
         val s = Settings(listOf(listed.entry), home = "", timeGroups = listOf(night), generalAccessGroup = night.name)
         val before = LocalDateTime.parse("2027-03-14T01:55")
-        assertEquals(LocalDateTime.parse("2027-03-21T02:10"), s.policy(zone = zone) { before }.nextOpening("https://new.example/"))
+        assertEquals(LocalDateTime.parse("2027-03-21T02:10"), s.policy { before.atZone(zone) }.nextOpening("https://new.example/"))
         // A window that spans the jump opens at the first minute after it.
         val early = TimeGroup("Early", listOf(TimeWindow(setOf(DayOfWeek.SUNDAY), LocalTime.parse("02:10"), LocalTime.parse("04:00"))))
         val spans = s.copy(timeGroups = listOf(early), generalAccessGroup = early.name)
-        assertEquals(LocalDateTime.parse("2027-03-14T03:00"), spans.policy(zone = zone) { before }.nextOpening("https://new.example/"))
+        assertEquals(LocalDateTime.parse("2027-03-14T03:00"), spans.policy { before.atZone(zone) }.nextOpening("https://new.example/"))
         // Sunday 7 November 2027: 01:00-02:00 happens twice; the first 01:10 is the opening.
         val repeated = TimeGroup("Repeated", listOf(TimeWindow(setOf(DayOfWeek.SUNDAY), LocalTime.parse("01:10"), LocalTime.parse("01:20"))))
         val autumn = s.copy(timeGroups = listOf(repeated), generalAccessGroup = repeated.name)
         assertEquals(LocalDateTime.parse("2027-11-07T01:10"),
-            autumn.policy(zone = zone) { LocalDateTime.parse("2027-11-07T00:30") }.nextOpening("https://new.example/"))
+            autumn.policy { LocalDateTime.parse("2027-11-07T00:30").atZone(zone) }.nextOpening("https://new.example/"))
     }
 
     private fun group(name: String, start: String, stop: String) = TimeGroup(
         name, listOf(TimeWindow(setOf(DayOfWeek.MONDAY), LocalTime.parse(start), LocalTime.parse(stop))),
     )
 
-    private fun at(time: String) = LocalDateTime.parse("2026-11-23T$time")
+    private fun at(time: String) = LocalDateTime.parse("2026-11-23T$time").atZone(ZoneOffset.UTC)
 }

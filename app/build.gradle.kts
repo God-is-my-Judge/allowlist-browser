@@ -40,8 +40,8 @@ android {
     defaultConfig {
         minSdk = 26          // Android 8.0
         targetSdk = 37
-        versionCode = 81
-        versionName = "0.9.56"
+        versionCode = 82
+        versionName = "0.9.57"
         buildConfigField("String", "SAFE_BROWSING_KEY", "\"$safeBrowsingKey\"")
     }
 
@@ -147,7 +147,7 @@ androidComponents {
 dependencies {
     // The browser engine is built in (Mozilla's GeckoView), so the app doesn't use the
     // phone's System WebView or any browser installed on it.
-    implementation("org.mozilla.geckoview:geckoview:162.0.20261204170453") {
+    implementation("org.mozilla.geckoview:geckoview:162.0.20261214154921") {
         // Google Play Services' passkey (WebAuthn) client: not wanted, not needed.
         exclude(group = "com.google.android.gms")
     }

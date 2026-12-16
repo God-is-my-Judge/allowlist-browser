@@ -15,8 +15,9 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 
 - **Allowlist only by default.** Add domains or single pages. Under **Settings › Admin › Browser
   mode**, the trusted partner chooses **Allowlist only** or **Scheduled general access**, which also
-  opens off-list sites during a weekly time group. Anyone can pause general access from
-  **Settings & More**; resuming it takes the PIN, unless Admin turns that off.
+  opens off-list sites during a weekly time group. From **Settings & More**, anyone can end the current
+  opening early and let the next one start on schedule, or keep general access off until the
+  next correct PIN entry. A timed pause can be extended to require the PIN at any point.
 - **Adding takes the PIN; removing doesn't.** The "Not on the list" screen asks for just the page,
   its host (read.csbible.com) or the whole site (csbible.com and its subdomains), whichever apply,
   or type one in **Settings › Allowlist › Ask for a site**. Your trusted partner approves it under **Admin ›

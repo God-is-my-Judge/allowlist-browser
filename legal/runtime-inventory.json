@@ -1,7 +1,7 @@
 {
   "review_date": "2026-11-20",
   "scope": "resolved releaseRuntimeClasspath; declarations are not a complete nested-code licence audit",
-  "app_version": "0.9.46",
+  "app_version": "0.9.57",
   "configuration": "personalReleaseRuntimeClasspath",
   "artifacts": [
     {
@@ -976,12 +976,12 @@
     {
       "group": "org.mozilla.geckoview",
       "name": "geckoview",
-      "version": "162.0.20261204170453",
+      "version": "162.0.20261214154921",
       "classifier": null,
       "type": "aar",
-      "coordinate": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
-      "artifact": "geckoview-162.0.20261204170453.aar",
-      "sha256": "5ce783e36c790be586759716aa1813050b786710875a880bc2d3e0af4a18ee91",
+      "coordinate": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
+      "artifact": "geckoview-162.0.20261214154921.aar",
+      "sha256": "e44d0062d8b3e36effc1d1a1e7069ec7eeed390861973211edbc3dd871dbf7dc",
       "declared_licenses": [
         {
           "name": "The Mozilla Public License, v. 2.0",
@@ -989,14 +989,14 @@
         }
       ],
       "declared_spdx": "MPL-2.0",
-      "license_pom": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
-      "license_pom_sha256": "91c1d8946742f206802c715c5dd7a70141c572f5b21f752cb7eec1df4279a183",
+      "license_pom": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
+      "license_pom_sha256": "8572c3f9ae3dde6d8c3403f1071d34e09812d96a355fe18fa24f3aaf4be598a7",
       "sources": {
         "status": "full engine source preserved; exact revision verified",
-        "url": "https://codeload.github.com/mozilla-firefox/firefox/tar.gz/28eab01ab96ba4885f9f693a946bf027b7d15658",
-        "file": "legal/sources/firefox-162.0-android-build2-28eab01a.source.tar.gz",
-        "sha512": "9a558af000ac7f7dd9a3aa7851cd0421e0c5dcea90cb57592c18d20508549f00e4f6f4efac0e94dd5f96b193f4b29c152f9588e182abf366a0eb187c3201a473",
-        "bytes": 1077824430
+        "url": "https://archive.mozilla.org/pub/firefox/releases/162.0.1/source/firefox-162.0.1.source.tar.xz",
+        "file": "legal/sources/firefox-162.0.1.source.tar.xz",
+        "sha512": "1346b00738c3e6ec2fc21203b1b82df9855b1642923cc05ac840d3af3d5301aba6ea44e1f85fd3bb21d6bfebe723a84415e748b93a993b4302820ec2b4ab5f1a",
+        "bytes": 827675080
       },
       "preserved_notices": []
     },
@@ -1041,11 +1041,11 @@
     },
     {
       "from": "project ':app'",
-      "requested": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
-      "selected": "org.mozilla.geckoview:geckoview:162.0.20261204170453"
+      "requested": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
+      "selected": "org.mozilla.geckoview:geckoview:162.0.20261214154921"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.annotation:annotation:1.11.0",
       "selected": "androidx.annotation:annotation:1.11.0"
     },
@@ -1060,7 +1060,7 @@
       "selected": "org.jetbrains.kotlin:kotlin-stdlib:2.4.21"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.annotation:annotation-experimental:1.6.0",
       "selected": "androidx.annotation:annotation-experimental:1.6.0"
     },
@@ -1070,7 +1070,7 @@
       "selected": "org.jetbrains.kotlin:kotlin-stdlib:2.4.21"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.collection:collection:1.7.0",
       "selected": "androidx.collection:collection:1.7.0"
     },
@@ -1095,7 +1095,7 @@
       "selected": "org.jspecify:jspecify:1.0.0"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.core:core:1.19.1",
       "selected": "androidx.core:core:1.19.1"
     },
@@ -1435,22 +1435,22 @@
       "selected": "org.jspecify:jspecify:1.0.0"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.lifecycle:lifecycle-common:2.11.0",
       "selected": "androidx.lifecycle:lifecycle-common:2.11.0"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.lifecycle:lifecycle-process:2.11.0",
       "selected": "androidx.lifecycle:lifecycle-process:2.11.0"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "org.yaml:snakeyaml:2.2",
       "selected": "org.yaml:snakeyaml:2.2"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.media3:media3-common:1.11.1",
       "selected": "androidx.media3:media3-common:1.11.1"
     },
@@ -1650,27 +1650,27 @@
       "selected": "androidx.media3:media3-extractor:1.11.1"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.media3:media3-datasource:1.11.1",
       "selected": "androidx.media3:media3-datasource:1.11.1"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.media3:media3-decoder:1.11.1",
       "selected": "androidx.media3:media3-decoder:1.11.1"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.media3:media3-exoplayer:1.11.1",
       "selected": "androidx.media3:media3-exoplayer:1.11.1"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "androidx.media3:media3-exoplayer-hls:1.11.1",
       "selected": "androidx.media3:media3-exoplayer-hls:1.11.1"
     },
     {
-      "from": "org.mozilla.geckoview:geckoview:162.0.20261204170453",
+      "from": "org.mozilla.geckoview:geckoview:162.0.20261214154921",
       "requested": "org.jetbrains.kotlin:kotlin-stdlib:2.4.21",
       "selected": "org.jetbrains.kotlin:kotlin-stdlib:2.4.21"
     }

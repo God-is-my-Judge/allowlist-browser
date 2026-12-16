@@ -19,6 +19,7 @@ object GeckoConfig {
         hosts: List<Allowlist.Entry>?, blocked: List<Allowlist.Entry> = emptyList(),
         generalAccess: TimeGroup? = null, timedBlocks: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
         timedAllows: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
+        pause: GeneralAccessPause = GeneralAccessPause.None,
     ): String {
         if (hosts == null && blocked.isEmpty() && timedBlocks.isEmpty() && timedAllows.isEmpty()) {
             return "function FindProxyForURL(u,h){return 'DIRECT';}"
@@ -32,7 +33,14 @@ object GeckoConfig {
             }
             for ((group, entries) in timedBlocks) append("if(${hours(group)}){${hostChecks(entries, REFUSE)}}")
             for ((group, entries) in timedAllows) append("if(!(${hours(group)})){${hostChecks(entries, REFUSE)}}")
-            if (generalAccess != null) append("if(${hours(generalAccess)})return 'DIRECT';")
+            if (generalAccess != null) {
+                val hours = hours(generalAccess)
+                when (pause) {
+                    GeneralAccessPause.None -> append("if($hours)return 'DIRECT';")
+                    is GeneralAccessPause.UntilOpening -> append("if(t.getTime()>=${pause.opening.toEpochMilli()}&&($hours))return 'DIRECT';")
+                    GeneralAccessPause.Manual, GeneralAccessPause.UntilPin -> Unit
+                }
+            }
             if (hosts == null) append("return 'DIRECT';")
             else append(hostChecks(hosts, "DIRECT")).append("return '$REFUSE';")
             append("}")
@@ -60,9 +68,10 @@ object GeckoConfig {
         hosts: List<Allowlist.Entry>?, more: Map<String, Any> = emptyMap(), blocked: List<Allowlist.Entry> = emptyList(),
         generalAccess: TimeGroup? = null, timedBlocks: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
         timedAllows: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(), safeBrowsing: Boolean = false,
+        pause: GeneralAccessPause = GeneralAccessPause.None,
     ): String {
         val connect = if (safeBrowsing && hosts != null) hosts + Allowlist.Entry(SafeBrowsing.HOST) else hosts
-        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows)
+        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows, pause)
         val pacUrl = "data:application/x-ns-proxy-autoconfig," + percentEncode(script)
         val prefs = linkedMapOf<String, Any>(
             // the proxy script above; never "try directly" when the dead proxy fails

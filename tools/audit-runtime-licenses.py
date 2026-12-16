@@ -35,9 +35,14 @@ def coordinate(a):
 
 def cached_pom(group, name, version):
     paths = list((CACHE / group / name / version).rglob('*.pom'))
-    if len(paths) != 1:
-        raise ValueError(f'Expected one cached POM: {group}:{name}:{version}')
-    return paths[0]
+    if len(paths) == 1:
+        return paths[0]
+    # Gradle's cache cleanup can drop a POM while keeping the jar. The copy saved by an earlier
+    # audit is the same file, kept in the repository.
+    saved = ROOT / 'legal/evidence/runtime' / ('__'.join((group, name, version)) + '.pom')
+    if not paths and saved.is_file():
+        return saved
+    raise ValueError(f'Expected one cached POM: {group}:{name}:{version}')
 
 
 def pom_licenses(group, name, version, evidence, seen=None):

@@ -90,10 +90,16 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   when daylight-saving time skips or repeats an hour. The "next opening" hint follows the phone's
   time zone: a boundary in a skipped hour moves to the first minute after the jump, and in a
   repeated hour the first one counts.
-- **Pause and resume:** anyone can pause general access from Settings & More. Resuming needs the
-  PIN unless Admin › Browser mode turns that off (`Store.requireResumePin`, on when its file is
-  missing or unreadable). Pausing from Settings & More is confirmed first when the PIN will be
-  needed to undo it.
+- **Pause and resume (0.9.57):** anyone can pause general access from Settings & More, in one of
+  three ways (`GeneralAccessPause`): **until the next opening** (offered while general access is
+  open; general access returns at the group's next scheduled opening, `UntilOpening`), **until PIN
+  entry** (the next correct PIN entry resumes the schedule, `UntilPin`), or, when Admin › Browser
+  mode's **Require the PIN for a manual resume** is off, **until manually resumed** (`Manual`).
+  A timed pause can be changed to a PIN pause at any time, and a PIN pause can't be shortened
+  without the PIN. The proxy script honours a timed pause by itself (`GeckoConfig.pac` opens the
+  group's hours only after the pause's end), so it ends on time without a restart. Stored as text;
+  0.9.56's true/false still reads, and anything unreadable counts as a PIN pause (fails closed).
+  Choices that need the PIN to undo are confirmed first.
 - **Downloads:** on unless turned off (`Store.webDownloadsEnabled`; an unreadable file counts as
   off), and only from addresses that open because they're on the list (`Policy.allowsDownload`:
   listed, and not blocked or outside their own hours), never from those that open only through

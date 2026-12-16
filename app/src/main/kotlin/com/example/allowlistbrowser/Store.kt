@@ -35,10 +35,15 @@ class Store(private val dir: File) {
     fun missingPublicSetup() = !counterFile.isFile && settings() == null
 
     /** A local pause survives a restart, a schedule change and restoring a list. */
-    fun generalAccessPaused(): Boolean = generalAccessFile.isFile &&
-        runCatching { generalAccessFile.readText().trim() }.getOrNull() != "false"
+    fun generalAccessPause(): GeneralAccessPause = if (!generalAccessFile.exists()) GeneralAccessPause.None
+        else GeneralAccessPause.decode(runCatching { generalAccessFile.readText().trim() }.getOrNull())
 
-    fun setGeneralAccessPaused(paused: Boolean) = write(generalAccessFile, paused.toString())
+    /** Only a successful PIN check can release a PIN pause, even if another screen is still open. */
+    fun setGeneralAccessPause(pause: GeneralAccessPause): Boolean = synchronized(pinLock) {
+        if (generalAccessPause() == GeneralAccessPause.UntilPin && pause != GeneralAccessPause.UntilPin) return false
+        write(generalAccessFile, pause.encode())
+        true
+    }
 
     /** On unless Admin turned it off: a pause holds until the PIN resumes it. Unreadable counts as on. */
     fun requireResumePin() = runCatching { requireResumePinFile.readText().trim() }.getOrNull() != "false"
@@ -223,6 +228,9 @@ class Store(private val dir: File) {
         val before = pin() ?: return@synchronized null
         val result = before.check(attempt, clock())
         if (result.pin != before) write(pinFile, result.pin.encode())
+        if (result is Pin.Result.Right && generalAccessPause() == GeneralAccessPause.UntilPin) {
+            write(generalAccessFile, GeneralAccessPause.None.encode())
+        }
         result
     }
 

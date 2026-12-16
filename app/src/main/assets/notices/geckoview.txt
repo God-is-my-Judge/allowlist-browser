@@ -1,16 +1,16 @@
-GeckoView 162.0.20261204170453
+GeckoView 162.0.20261214154921
 
 Unmodified Mozilla engine. Source for this exact build:
-https://github.com/mozilla-firefox/firefox/commit/28eab01ab96ba4885f9f693a946bf027b7d15658
+https://github.com/mozilla-firefox/firefox/commit/ce6adfe35a9021167733ceda961c17a59df8928b
 
 MPL 2.0: https://www.mozilla.org/MPL/2.0/
 
 The engine contains components under additional licences, including LGPL 2.1. The MPL declaration is not a licence for every bundled component. Preserve the complete notices below and the corresponding source/replacement rights.
 
 The exact source tree includes vendored library sources and build scripts:
-https://github.com/mozilla-firefox/firefox/tree/28eab01ab96ba4885f9f693a946bf027b7d15658/media/libsoundtouch
-https://github.com/mozilla-firefox/firefox/tree/28eab01ab96ba4885f9f693a946bf027b7d15658/gfx/graphite2
-https://github.com/mozilla-firefox/firefox/tree/28eab01ab96ba4885f9f693a946bf027b7d15658/media/ffvpx
+https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/media/libsoundtouch
+https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/gfx/graphite2
+https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/media/ffvpx
 
 The following notices are extracted from this build's about:license page.
 Its original HTML remains inside the engine in assets/omni.ja.
@@ -5047,7 +5047,7 @@ org.jspecify:jspecify:1.0.0
 Declared licence: Apache-2.0
 Source: https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0-sources.jar
 
-org.mozilla.geckoview:geckoview:162.0.20261204170453
+org.mozilla.geckoview:geckoview:162.0.20261214154921
 Declared licence: MPL-2.0
 Source: See engine source availability notice.
 
@@ -5058,14 +5058,23 @@ Source: https://repo.maven.apache.org/maven2/org/yaml/snakeyaml/2.2/snakeyaml-2.
 ============================================================
 Shared Apache 2.0 licence
 androidx.annotation:annotation-experimental:1.6.0 / META-INF/androidx/annotation/annotation-experimental/LICENSE.txt
+androidx.annotation:annotation-experimental:1.6.0 / sources.jar!META-INF/androidx/annotation/annotation-experimental/LICENSE.txt
 androidx.annotation:annotation-jvm:1.11.0 / META-INF/androidx/annotation/annotation/LICENSE.txt
+androidx.annotation:annotation-jvm:1.11.0 / sources.jar!META-INF/androidx/annotation/annotation/LICENSE.txt
 androidx.collection:collection-jvm:1.7.0 / META-INF/androidx/collection/collection/LICENSE.txt
+androidx.collection:collection-jvm:1.7.0 / sources.jar!META-INF/androidx/collection/collection/LICENSE.txt
 androidx.core:core-viewtree:1.0.0 / META-INF/androidx/core/core-viewtree/LICENSE.txt
+androidx.core:core-viewtree:1.0.0 / sources.jar!META-INF/androidx/core/core-viewtree/LICENSE.txt
 androidx.core:core:1.19.1 / META-INF/androidx/core/core/LICENSE.txt
+androidx.core:core:1.19.1 / sources.jar!META-INF/androidx/core/core/LICENSE.txt
 androidx.lifecycle:lifecycle-common-jvm:2.11.0 / META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt
+androidx.lifecycle:lifecycle-common-jvm:2.11.0 / sources.jar!META-INF/androidx/lifecycle/lifecycle-common/LICENSE.txt
 androidx.lifecycle:lifecycle-process:2.11.0 / META-INF/androidx/lifecycle/lifecycle-process/LICENSE.txt
+androidx.lifecycle:lifecycle-process:2.11.0 / sources.jar!META-INF/androidx/lifecycle/lifecycle-process/LICENSE.txt
 androidx.lifecycle:lifecycle-runtime-android:2.11.0 / META-INF/androidx/lifecycle/lifecycle-runtime/LICENSE.txt
+androidx.lifecycle:lifecycle-runtime-android:2.11.0 / sources.jar!META-INF/androidx/lifecycle/lifecycle-runtime/LICENSE.txt
 androidx.profileinstaller:profileinstaller:1.4.0 / META-INF/androidx/profileinstaller/profileinstaller/LICENSE.txt
+androidx.profileinstaller:profileinstaller:1.4.0 / sources.jar!META-INF/androidx/profileinstaller/profileinstaller/LICENSE.txt
 Evidence SHA-256: 809fa1ed21450f59827d1e9aec720bbc4b687434fa22283c6cb5dd82a47ab9c0
 
 

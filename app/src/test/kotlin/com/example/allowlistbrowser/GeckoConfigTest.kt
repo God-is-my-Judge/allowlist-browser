@@ -41,6 +41,15 @@ class GeckoConfigTest {
         }
     }
 
+    @Test fun engineHonorsBothThePauseDeadlineAndTheWeeklyHours() {
+        val group = TimeGroup("Monday", listOf(TimeWindow(setOf(java.time.DayOfWeek.MONDAY),
+            java.time.LocalTime.NOON, java.time.LocalTime.of(13, 0))))
+        val pause = GeneralAccessPause.UntilOpening(java.time.Instant.ofEpochMilli(123456789))
+        val script = GeckoConfig.pac(hosts, generalAccess = group, pause = pause)
+        assertTrue(script.contains("if(t.getTime()>=123456789&&((m>=720&&m<=779)))return 'DIRECT'"))
+        assertFalse(GeckoConfig.pac(hosts, generalAccess = group, pause = GeneralAccessPause.UntilPin).contains("m>=720"))
+    }
+
     @Test fun scheduledDenialsPrecedeGeneralAccessInTheEngine() {
         val group = TimeGroup("Sunday late", listOf(TimeWindow(setOf(java.time.DayOfWeek.SUNDAY),
             java.time.LocalTime.of(23, 0), java.time.LocalTime.of(0, 30))))
