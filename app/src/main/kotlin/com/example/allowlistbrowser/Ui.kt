@@ -38,24 +38,24 @@ object Ui {
     var GREEN = 0xFF1E6B34.toInt(); private set     // single pages, beside the blue of whole sites
     const val FILL = 0xFF0126BC.toInt()                // the main button, the same in all themes
     const val ON_FILL = 0xFFFFFFFF.toInt()
-    var dark = false; private set
-    var black = false; private set
+    internal var palette = BrowserTheme.Palette.LIGHT
+        private set
+    val dark get() = palette != BrowserTheme.Palette.LIGHT
+    val black get() = palette == BrowserTheme.Palette.BLACK
 
-    /** "light", "dark", "black" or "system" (the phone's setting, the default). */
-    fun themeChoice(c: Context) = prefs(c).getString("theme", "system") ?: "system"
+    internal fun themeChoice(c: Context) = with(prefs(c)) {
+        BrowserTheme.from(getString(BrowserTheme.MODE_PREF, null),
+            if (contains(BrowserTheme.BLACK_PREF)) getBoolean(BrowserTheme.BLACK_PREF, true) else null)
+    }
 
-    fun wantsBlack(c: Context) = themeChoice(c) == "black"
-
-    fun wantsDark(c: Context) = when (themeChoice(c)) {
-        "dark", "black" -> true
-        "light" -> false
-        else -> (c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK) == Configuration.UI_MODE_NIGHT_YES
+    internal fun paletteFor(c: Context): BrowserTheme.Palette {
+        val night = c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK
+        return themeChoice(c).palette(systemDark = night == Configuration.UI_MODE_NIGHT_YES)
     }
 
     /** Before super.onCreate: the palette and Android's own widgets (fields, switches, dialogs) light or dark. */
     fun useTheme(a: Activity) {
-        dark = wantsDark(a)
-        black = wantsBlack(a)
+        palette = paletteFor(a)
         if (dark) {
             PAPER = 0xFF1A1917.toInt(); INK = 0xFFECE8E1.toInt(); GREY = 0xFFA8A39A.toInt()
             BLUE = 0xFFA9BBFF.toInt(); SAND = 0xFF2A2824.toInt(); LINE = 0xFF3D3A34.toInt(); RED = 0xFFF2B8B5.toInt()

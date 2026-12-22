@@ -78,7 +78,12 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   preview changes as your finger reaches each tab. Let go to open the tab shown, or slide onto the
   red **Cancel** bar at the top or bottom to stay in the list. Previews use recent images of pages you've viewed, kept in memory only, and clear when you
   leave the app or the screen turns off (not when you open History or Settings). They can be turned off under **Settings & More › Browser**.
-- In **Settings & More › Browser › Pure black (OLED)**, **Blacken dark website backgrounds** adds a gray cutoff and a live comparison. The switch starts off. Raising the cutoff turns more solid website backgrounds black. Text, images and gradients keep their colors.
+- **Settings & More › Browser › Theme** follows your phone by default, with pure black
+  backgrounds in dark mode. Choose **Light** or **Dark** to keep one theme all day.
+  Turn off **Use pure black in dark mode** for dark gray. The switch is hidden in **Light**.
+- When the browser is pure black, **Blacken dark website backgrounds** offers a separate
+  cutoff and a live preview. This switch starts off. Raising the cutoff turns more solid
+  website backgrounds black. Text, images and gradients keep their colors.
 - **Temporary tabs** are optional. Turn on **Show temporary tab option** under **Settings & More › Browser**. In Tabs, use the arrow beside **New tab** and choose **New temporary tab**. Temporary tabs share a separate login and follow the same site rules. The clock beside the tab count marks a temporary tab. Use the same arrow to **End temporary session**, or close its last tab. Leaving the app in the background keeps the session open.
 - **Phone numbers, email addresses, text messages and maps** in a page's links open in the phone's
   own Phone, email, Messages or Maps app, filled in, with nothing called or sent until you do it

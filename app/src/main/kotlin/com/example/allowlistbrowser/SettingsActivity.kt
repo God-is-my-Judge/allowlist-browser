@@ -1971,19 +1971,25 @@ class SettingsActivity : Activity() {
         val theme = Ui.themeChoice(this)
         fun optionNote(copy: String) = text(copy, 14f).apply { setTextColor(Ui.GREY) }
 
-        box.addView(heading("Theme"))
-        box.addView(choice(listOf("system" to "Same as the phone", "light" to "Light", "dark" to "Dark",
-            "black" to "Pure black (OLED)"), theme) { v ->
-            prefs.edit().putString("theme", v).commit()
-            // Rebuild this screen in the new colours (still unlocked); the browser follows when you go back.
-            if (Ui.wantsDark(this) != Ui.dark || Ui.wantsBlack(this) != Ui.black) recreate()
-        })
-        if (theme == "black") {
-            box.addView(optionNote("Pure black uses black backgrounds and outlined controls. " +
-                "It can reduce display power use on OLED phones. Websites receive a dark-theme preference, " +
-                "and their colours depend on the site."))
-            box.addView(OledBackgrounds.controls(this))
+        fun saveTheme(next: BrowserTheme) {
+            // Save both settings together so changing modes keeps the chosen dark background.
+            prefs.edit().putString(BrowserTheme.MODE_PREF, next.mode.key)
+                .putBoolean(BrowserTheme.BLACK_PREF, next.pureBlack).apply()
+            // Light and Follow system can look the same but show different controls.
+            if (Ui.paletteFor(this) == Ui.palette) draw() else recreate()
         }
+
+        box.addView(heading("Theme"))
+        box.addView(choice(BrowserTheme.Mode.entries.map { it.key to it.label }, theme.mode.key) { key ->
+            saveTheme(theme.copy(mode = BrowserTheme.Mode.entries.first { it.key == key }))
+        })
+        if (theme.mode != BrowserTheme.Mode.LIGHT) {
+            box.addView(switch("Use pure black in dark mode", theme.pureBlack) { on ->
+                saveTheme(theme.copy(pureBlack = on))
+            })
+            box.addView(optionNote("Turn off for dark gray backgrounds."))
+        }
+        if (Ui.black) box.addView(OledBackgrounds.controls(this))
 
         box.addView(heading("Address bar"))
         val bottom = prefs.getBoolean("bar-bottom", false)
@@ -1996,6 +2002,8 @@ class SettingsActivity : Activity() {
             bottomNote.visibility = if (atBottom) View.VISIBLE else View.GONE
         })
         box.addView(bottomNote)
+        box.addView(optionNote("Pull right on the address bar to move farther from it in Tabs. Pull left to move closer. " +
+            "You can start on the thin line next to the page. Lift to switch or slide back to cancel."))
         box.addView(switch("Complete addresses as you type", prefs.getBoolean(AddressCompletion.PREF, true)) {
             prefs.edit().putBoolean(AddressCompletion.PREF, it).commit()
         })
@@ -2152,6 +2160,27 @@ class SettingsActivity : Activity() {
             "pull-down, and headphone buttons work. Another app's music pauses it. Some sites, such as YouTube, " +
             "pause their videos when the screen locks. Off: sound stops when the browser leaves the screen, " +
             "except a video in the small window."))
+
+        box.addView(text("Playback buttons", 16f).apply { setPadding(0, dp(12), 0, 0) })
+        fun playbackButton(title: String, key: String, default: Boolean, jump: String, track: String) {
+            val choices = arrayOf(jump, "$track when available")
+            val current = if (prefs.getBoolean(key, default)) 1 else 0
+            box.addView(Ui.button(this, "$title · ${choices[current]}") {
+                settingsDialog().setTitle(title).setSingleChoiceItems(choices, current) { dialog, which ->
+                    prefs.edit().putBoolean(key, which == 1).apply()
+                    if (MediaService.hasPlayed) MediaService.update(this)
+                    dialog.dismiss()
+                    draw()
+                }.setNegativeButton("Cancel", null).show()
+            }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
+        }
+        playbackButton("Back button", MediaControls.PREVIOUS_PREF, MediaControls.DEFAULT_PREVIOUS, "15 seconds", "Previous")
+        playbackButton("Forward button", MediaControls.NEXT_PREF, MediaControls.DEFAULT_NEXT, "30 seconds", "Next")
+        box.addView(text("These also work with headphones. When a site doesn’t offer Previous or Next, " +
+            "Back jumps 15 seconds and Forward jumps 30 seconds if the player allows it.", 14f).apply {
+            setTextColor(Ui.GREY)
+            setPadding(0, dp(8), 0, 0)
+        })
 
         box.addView(heading("Video"))
         val quality = VideoQuality.cap(this)

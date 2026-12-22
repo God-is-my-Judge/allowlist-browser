@@ -10,6 +10,14 @@ Allowlist Browser is.
   Google Play services.
 - **Engine:** Mozilla's GeckoView (the engine of Firefox for Android), bundled unmodified, so the
   app needs neither the System WebView nor another browser.
+- **Sign-in forms.** Both editions exclude the Google Play services FIDO client. Before the
+  first page loads, `GeckoConfig` disables WebAuthn and conditional passkey suggestions.
+  Otherwise a sign-in form such as Amazon’s can trigger `WebAuthnTokenManager` while checking
+  for passkeys and crash the browser on the missing FIDO `Algorithm` class. Email and password
+  fields still work under the usual site rules. Passkeys require a browser with a passkey provider.
+  `GeckoConfigTest` scans the GeckoView classes for any new use of Google Play services outside
+  the two reviewed WebAuthn classes. The emulator check also compares the browser’s process ID
+  before and after the run and checks the Android crash buffer for the browser and its children.
 - **Editions:** `public` (app ID `io.github.god_is_my_judge.allowlist`, signed with the release
   key) is what's published. `personal` (`com.example.allowlistbrowser`) is the author's own phone
   build.
@@ -38,6 +46,21 @@ for Find across tabs with Pattern (the page's visible text). It makes no request
 can't see or call it. Where it can't run (a page that hasn't finished loading), Reader falls back
 to the engine's plain-text extraction.
 
+**Theme** follows the system by default. `BrowserTheme` combines the saved mode with
+the phone’s night setting and the separate `pure-black` switch. A new installation or an
+existing system choice uses pure black in dark mode. Older explicit Dark and Pure black
+choices keep their previous colors. Light hides the switch and keeps its value. GeckoView
+receives the selected system, light or dark preference. The optional website filter below
+applies only while the browser is pure black.
+
+**Pure black website backgrounds** use a separate content script. `OledBackgrounds` sends
+the chosen cutoff to each frame. `oled.js` checks solid backgrounds locally and marks eligible
+elements for `oled.css`. The stylesheet loads with the script. The main document starts
+early, with a second registration at document end for frames and a guard against duplicate
+connections. When enabled, the filter rechecks the page after navigation, returning to a tab
+and the end of a background color transition. Images, gradients and translucent layers retain
+their original colors.
+
 **Google Safe Browsing** (`SafeBrowsing.kt`) is offered only in builds with the makers' own Google
 API key (`~/.allowlist-release/safebrowsing-key`, read at build time; the engine's built-in key is
 Mozilla's). Settings › Browser › Privacy has one switch per browser mode (`SafeBrowsing.pref`),
@@ -54,9 +77,10 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 
 ## Choices
 
-- **The wait:** 48 hours after installing, counted with the phone's time-since-start
-  (`Waiting`, `CountJob`), which changing the date can't shorten; time the phone is off isn't
-  counted. During it, the built-in starting list (`StarterList`) opens and nothing else.
+- **First install.** The personal edition waits 48 hours. The public edition opens immediately.
+  `WAIT_ON_FRESH_INSTALL` selects this behavior independently of the recovery wait.
+  `Waiting` and `CountJob` count time with the phone on. Changing the date can't shorten it.
+  During a wait, only the built-in starting list (`StarterList`) opens.
 - **PIN:** 4 to 8 digits, PBKDF2-SHA256 with a salt (`Pin`). Wrong tries wait 30 seconds, doubling
   up to an hour, on elapsed time.
 - **Settings:** the overview links to Admin, Browser, Allowlist, Block list and About and licences.
@@ -128,16 +152,55 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 - **Saved tabs:** `saveTabs` keeps each regular tab's page, or the address it's loading (every
   reopened tab is, at startup), or one its site's hours closed (`Policy.nextOpening`). Startup
   reopens those that open now and, as tabs saying when they open, those closed for the time being.
+- **Tab recovery.** When a tab loses its renderer, the browser opens a replacement session.
+  `TabRecovery` allows one automatic reload per tab per minute, starting when the page becomes
+  visible. Another failure in that minute shows **Try again**. The browser leaves the failed
+  address out of startup restore. A manual retry checks the current list, blocks and hours.
 - **Asking from "Not on the list":** Ask for page (`Request.pageOf`, not for a front page without one item named), Ask for
   host (`Request.hostOf`: the host without "www.", subdomains too) and Ask for site
   (`Request.siteOf`: the whole site, only when it's wider than the host). Without the public suffix
   list, `WholeSite` approximates the whole site and errs narrow: two labels for generic endings,
   three under a country's second level (bbc.co.uk), none for shared hosting such as github.io or
   bandcamp.com, or where it can't tell. When there's no wider site, the host's button is "Ask for site".
+- **Swipe between tabs.** Start anywhere on the address bar, including buttons and gaps.
+  A thin line marks the extra 8 dp of toolbar space on the side facing the page. The
+  webpage keeps control of touches that begin in its viewport, including chapter buttons
+  at the edge. The full top bar is active. On Android 10 and later, swipes leave the system Back and
+  Home gesture areas clear, with an extra 6 dp above the Home gesture on a bottom bar.
+  Pull right to move one row away from the bar or left to move closer to it. Only the
+  display is mirrored. Both positions use the same stored order, including manual reordering.
+  A mostly horizontal drag fills a
+  line at 36 dp. Lift to switch one tab or slide back to cancel. The ends do not wrap.
+  The preview shows the destination number or the end of the list. Light and Dark add
+  a gradient that follows the finger. Pure black uses only text, an arrow and a thin line.
+  On a blank New Tab, the position stays visible for 550 ms after release. An empty New
+  Tab can swipe with the keyboard open. Taps, holds and editing text keep their usual behavior.
 - **Back and Forward:** Back clears a notice, leaves a new-tab page shown over a page, goes back a
   page, and from a tab's first page shows the new-tab page (`Tab.backedToStart`), where Forward
   returns. It never closes a tab. With nowhere left, the phone's Back moves the browser to the
   background (`moveTaskToBack`) rather than finishing it, so every tab keeps its history.
+- **Stop loading.** The menu updates in place while open. A stop cancels only the
+  current session's load. Before the first response, a previously visible document
+  keeps its address. With no prior document the stopped address is available for
+  an explicit Reload only. Block notices disable the control. The engine's certificate
+  errors keep their existing handling.
+- **Hold Back or Forward.** The two buttons expose named long-click actions to TalkBack.
+  The chooser reads [Gecko's per-session history](https://mozilla.github.io/geckoview/javadoc/mozilla-central/org/mozilla/geckoview/GeckoSession.HistoryDelegate.HistoryList.html),
+  nearest entry first. It retains the
+  real indices through duplicate addresses and filtered entries. Recheck the session,
+  position, target address and policy on selection. A jump uses `gotoHistoryIndex`
+  so the remaining Forward path survives. No picker data is written to disk.
+- **Choosing a different page after Back.** From the virtual start page, `openHere` replaces
+  the first page in Gecko history when starting a different path. Opening Bookmarks over a
+  live page preserves that page in the Back history.
+- **Incoming links and closed tabs.** A link that starts the app can be its first tab.
+  `canUseBlankTab` lets incoming links, History and Undo reuse an empty regular tab. A page
+  under Bookmarks, a Forward entry, a scheduled page or an address being typed keeps its tab.
+  Back dismisses an ordinary refusal on an empty tab. History can select a matching open
+  regular page when the current tab is occupied.
+- **Closing a tab.** Return to its opener if still open in the same browsing session, then
+  fall back to a neighboring tab. Closing the last tab leaves one empty tab that Undo can
+  fill. The opener relationship is held in memory only.
 - **General access acknowledgement:** `Reminders.generalAccessWarning` and
   `GENERAL_ACCESS_CONFIRM` are shared by Browser mode, list import and the after-wait screens. The
   dialog's main button stays disabled until the box is ticked (`Reminders.gate`).
@@ -189,6 +252,10 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   as `reader-text-sp`), nothing goes under 8, and headings stop at 1½ times the body text (and 40).
   A page scrolled down opens in Reader at the part that was showing. Checked on Blue Letter Bible
   (Psalm 23), read.lsbible.org (Luke 2:8–12) and read.csbible.com (Genesis 1).
+- **Find across tabs (0.9.58).** `TabFields` matches the title and full address on the
+  search worker using the same case, word and pattern choices. Only selected, eligible
+  regular tabs participate. The results have one row per tab. A page match opens Find
+  in page. A match confined to the title or address selects the tab directly.
 - **Find options (0.9.18):** Find in page and Find across tabs have small see-through buttons laid
   over the end of the field: **Aa** (match case) and **Word** (whole words), and in Find across
   tabs **.\*** (Pattern). They hide while typing and come back when the keyboard closes
@@ -223,7 +290,7 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 - **The new-tab page's rows (0.9.53):** holding a bookmark, a site or a Frequent item opens
   `addressMenu`, the link menu's own (Open in new tab, behind the shown one; Open in temporary tab
   when that's on; Copy link; Copy clean link), with Rename and Remove bookmark for a bookmark and
-  Remove from Frequent for a Frequent item. A tap still opens a new tab in front, as before.
+  Remove from Frequent for a Frequent item.
   **Remove from Frequent** writes `hide <host>` to `frequent.txt` (`Frequent.hide`, the latest 100):
   visits are still counted, so Undo (`unhide`), shown where the site was until the page opens
   again, puts it back in its place; it stays off until Clear history deletes the file. Reorder
@@ -233,7 +300,8 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 - **New-tab items open here (0.9.54):** a tap on a bookmark, a site, a Frequent item or the verse's
   links calls `openHere`, which loads it in the current tab (`go`'s steps without search), so tabs
   don't multiply; Back from that tab's first page shows the new-tab page again. Before, each opened
-  a new tab in front and left the new-tab tab behind. Holding still offers Open in new tab.
+  a new tab in front and left the start page behind. Holding a bookmark, site or Frequent
+  item still offers Open in new tab.
 - **Default browser (0.9.54):** `DefaultBrowser.control` replaces the **Set as my default browser**
   fold on the second opening page. Shown for the first time (`Reminders.content`'s `firstShowing`,
   from `show`, not `browse`), before it's been tapped (`default-browser-asked`) and while this isn't
@@ -398,6 +466,15 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   send those afterwards and would take the controls back paused. Every start of the service
   (`startForegroundService`) is answered with `startForeground`, paused or not, and with no player
   left it stops only after that: otherwise Android ends the app 10 seconds later.
+- **Playback buttons** in Settings › Browser › Music apply to the lock screen, notification,
+  headphones and picture-in-picture window. Back defaults to 15 seconds. Forward uses Next if
+  the site offers it to the media session, otherwise 30 seconds. Each button can prefer the
+  corresponding track action or always jump by time. Changing either preference updates the active
+  player immediately. Each tab keeps its own track actions and playback position in memory.
+  For a finite timeline, `MediaControls` uses the last reported position, elapsed playing time
+  and playback rate to calculate a bounded target for GeckoView’s `seekTo`. Without a usable
+  timeline, only the available track actions are offered. If a paused seek causes an immediate
+  restart, the browser pauses the player again unless the listener requested playback.
 - **Full-screen video in a window of its own:** `ContentDelegate.onFullScreen` lends the page's
   session to `VideoActivity` (`FullScreenVideo` holds it while lent), opened over `MainActivity`
   in the same task without an animation. Only that activity supports picture-in-picture, and when
@@ -503,7 +580,7 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 |---|---|
 | `app/src/main/kotlin/com/example/allowlistbrowser/` | The app. The rule-deciding parts are plain Kotlin and unit-tested: `Allowlist`, `Pages`, `Policy`, `Settings`, `Pin`, `Waiting`, `ListFile`, `Requests`, `Verses`, `AddressText`; so are `FindPattern`, `ReaderText` and `Usage`/`StartOrder`. |
 | `CleanLink.kt`, `PageSelection.kt` | Copy clean link, and the menu over text selected on a page. |
-| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), its page script for Reader and Find across tabs (`page.js`), zoom to fill (`fill.js`, `fill.css`) and the video quality limit (`quality.js`). |
+| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), Reader and Find across tabs (`page.js`), pure black backgrounds (`oled.js`, `oled.css`), cookie notices (`consent.js`, `consent.css`), zoom to fill (`fill.js`, `fill.css`) and video quality limits (`quality.js`). |
 | `app/src/main/assets/verses/verses.md` | The built-in verses. |
 | `app/src/main/assets/notices/` | About text and the engine's licence notices. The privacy policy is added at build time from `privacy.html` (one copy for the web page and the app). |
 | `app/src/test/` | Kotlin unit tests and the guard cache tests (`node --test app/src/test/js/guard.test.cjs`). |

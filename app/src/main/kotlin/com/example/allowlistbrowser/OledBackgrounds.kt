@@ -17,7 +17,7 @@ internal class OledBackgrounds(private val context: Context) : WebExtension.Mess
 
     private fun activeCutoff(): Int {
         val prefs = Ui.prefs(context)
-        return if (Ui.wantsBlack(context) && prefs.getBoolean(ENABLED, false)) level(context) else 0
+        return if (prefs.getBoolean(ENABLED, false) && Ui.paletteFor(context) == BrowserTheme.Palette.BLACK) level(context) else 0
     }
 
     private fun send(port: WebExtension.Port) {

@@ -39,7 +39,7 @@ GeckoView has additional nested licences, including LGPL. Its Maven MPL declarat
 | `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0` | Apache-2.0 | `org.jetbrains.kotlinx:kotlinx-coroutines-core-jvm:1.9.0` | preserved |
 | `org.jetbrains:annotations:23.0.0` | Apache-2.0 | `org.jetbrains:annotations:23.0.0` | preserved |
 | `org.jspecify:jspecify:1.0.0` | Apache-2.0 | `org.jspecify:jspecify:1.0.0` | preserved |
-| `org.mozilla.geckoview:geckoview:162.0.20261214154921` | MPL-2.0 | `org.mozilla.geckoview:geckoview:162.0.20261214154921` | full engine source preserved; exact revision verified |
+| `org.mozilla.geckoview:geckoview:162.0.20261218144139` | MPL-2.0 | `org.mozilla.geckoview:geckoview:162.0.20261218144139` | full engine source preserved; exact revision verified |
 | `org.yaml:snakeyaml:2.2` | Apache-2.0 | `org.yaml:snakeyaml:2.2` | preserved |
 
 Exact artifact/source/POM SHA-256 values and dependency edges are in `runtime-inventory.json`.

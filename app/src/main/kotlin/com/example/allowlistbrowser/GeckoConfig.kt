@@ -106,6 +106,10 @@ object GeckoConfig {
         )
         prefs.putAll(SafeBrowsing.enginePrefs(safeBrowsing))
         prefs.putAll(more)
+        // Both editions exclude the Play Services FIDO client. Even checking for a passkey
+        // on an email field can otherwise load WebAuthnTokenManager and crash Gecko.
+        prefs["security.webauth.webauthn"] = false
+        prefs["security.webauthn.enable_conditional_mediation"] = false
         return "prefs:\n" + prefs.entries.joinToString("") { (k, v) ->
             "  $k: " + (if (v is String) "\"" + v.replace("\\", "\\\\").replace("\"", "\\\"") + "\"" else v.toString()) + "\n"
         }

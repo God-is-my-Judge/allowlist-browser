@@ -5,12 +5,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.RemoteAction
 import android.app.Service
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.content.ServiceConnection
 import android.content.pm.ServiceInfo
+import android.graphics.drawable.Icon
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
@@ -19,10 +21,13 @@ import android.media.session.MediaSession
 import android.media.session.PlaybackState
 import android.os.Binder
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.IBinder
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
+import android.view.KeyEvent
 
 /**
  * Keeps a page's music playing with the screen locked or another app open: a foreground media
@@ -42,8 +47,6 @@ class MediaService : Service() {
         private const val NOTE = 48
         private const val PLAY = "com.example.allowlistbrowser.PLAY"
         private const val PAUSE = "com.example.allowlistbrowser.PAUSE"
-        private const val NEXT = "com.example.allowlistbrowser.NEXT"
-        private const val PREVIOUS = "com.example.allowlistbrowser.PREVIOUS"
         /** How long a paused player keeps the service in the foreground before Android may close it. */
         private const val PAUSED_GRACE = 10 * 60 * 1000L
 
@@ -54,12 +57,33 @@ class MediaService : Service() {
         /** The player is in a temporary tab: the controls show "Temporary tab", not what's playing or where. */
         @Volatile var private = false
         @Volatile var playing = false
-        /** What the page's player supports ([org.mozilla.geckoview.MediaSession.Feature]); next/previous only show when it does. */
-        @Volatile var features = 0L
+        internal var controls: MediaControls? = null
 
-        private fun can(flag: Long) = features and flag != 0L
-        private val canNext get() = can(org.mozilla.geckoview.MediaSession.Feature.NEXT_TRACK)
-        private val canPrevious get() = can(org.mozilla.geckoview.MediaSession.Feature.PREVIOUS_TRACK)
+        private fun buttons(c: Context): MediaControls.Buttons {
+            val prefs = Ui.prefs(c)
+            return controls?.buttons(
+                prefs.getBoolean(MediaControls.PREVIOUS_PREF, MediaControls.DEFAULT_PREVIOUS),
+                prefs.getBoolean(MediaControls.NEXT_PREF, MediaControls.DEFAULT_NEXT),
+            ) ?: MediaControls.Buttons(null, null)
+        }
+
+        private fun actions(c: Context, buttons: MediaControls.Buttons): List<RemoteAction> {
+            fun action(icon: Int, label: String, what: String): RemoteAction {
+                val intent = Intent(c, MediaService::class.java).setAction(what)
+                val pending = PendingIntent.getForegroundService(c, what.hashCode(), intent,
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+                return RemoteAction(Icon.createWithResource(c, icon), label, label, pending)
+            }
+            return listOfNotNull(
+                buttons.back?.let { action(it.icon, it.label, it.action) },
+                if (playing) action(android.R.drawable.ic_media_pause, "Pause", PAUSE)
+                else action(android.R.drawable.ic_media_play, "Play", PLAY),
+                buttons.forward?.let { action(it.icon, it.label, it.action) },
+            )
+        }
+
+        internal fun videoActions(c: Context, media: org.mozilla.geckoview.MediaSession?): List<RemoteAction> =
+            if (media != null && media === gecko && hasPlayed) actions(c, buttons(c)) else emptyList()
 
         // A live tab owns its Android media session even after the paused foreground service times out.
         // Keep only an ordinary binding then. Killing the browser also disposes of the player.
@@ -106,6 +130,7 @@ class MediaService : Service() {
         fun ended(c: Context, media: org.mozilla.geckoview.MediaSession) {
             if (gecko !== media) return
             mayResume = null
+            controls = null
             playing = false
             update(c)
             val app = c.applicationContext
@@ -122,7 +147,7 @@ class MediaService : Service() {
         fun clear(c: Context) {
             keep()
             mayResume = null
-            gecko = null; playing = false; title = ""; artist = ""; site = ""; private = false; features = 0L
+            gecko = null; playing = false; title = ""; artist = ""; site = ""; private = false; controls = null
             if (bound) {
                 c.applicationContext.unbindService(connection)
                 bound = false
@@ -155,8 +180,26 @@ class MediaService : Service() {
                 override fun onPlay() { requestPlay() }
                 override fun onPause() { gecko?.pause() }
                 override fun onStop() { gecko?.pause() }
-                override fun onSkipToNext() { gecko?.nextTrack() }
-                override fun onSkipToPrevious() { gecko?.previousTrack() }
+                override fun onSkipToNext() = press(buttons(this@MediaService).forward)
+                override fun onSkipToPrevious() = press(buttons(this@MediaService).back)
+                override fun onRewind() = press(MediaButton.BACK)
+                override fun onFastForward() = press(MediaButton.FORWARD)
+                override fun onCustomAction(action: String, extras: Bundle?) = pressAction(action)
+
+                // Android's default callback ignores headset Next/Previous when those slots
+                // hold custom time jumps, since we don't advertise track changes in that case.
+                @Suppress("DEPRECATION")
+                override fun onMediaButtonEvent(mediaButtonIntent: Intent): Boolean {
+                    val event = mediaButtonIntent.getParcelableExtra<KeyEvent>(Intent.EXTRA_KEY_EVENT)
+                        ?: return super.onMediaButtonEvent(mediaButtonIntent)
+                    val button = when (event.keyCode) {
+                        KeyEvent.KEYCODE_MEDIA_PREVIOUS -> buttons(this@MediaService).back
+                        KeyEvent.KEYCODE_MEDIA_NEXT -> buttons(this@MediaService).forward
+                        else -> null
+                    } ?: return super.onMediaButtonEvent(mediaButtonIntent)
+                    if (event.action == KeyEvent.ACTION_DOWN) press(button)
+                    return true
+                }
             })
             setSessionActivity(openBrowser())
             isActive = true
@@ -166,11 +209,14 @@ class MediaService : Service() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // Regain foreground playback privileges before asking an idle tab to produce audio.
         refresh()
-        when (intent?.action) {
-            PLAY -> if (mayResume?.invoke() == true) gecko?.play()
+        when (val action = intent?.action) {
+            PLAY -> if (mayResume?.invoke() == true) {
+                controls?.allowPlay()
+                gecko?.play()
+            }
             PAUSE -> gecko?.pause()
-            NEXT -> gecko?.nextTrack()
-            PREVIOUS -> gecko?.previousTrack()
+            null -> Unit
+            else -> pressAction(action)
         }
         // The player went away before this started: the foreground start is still answered (refresh),
         // then it stops, since a service stopped before that would end the app too.
@@ -179,6 +225,24 @@ class MediaService : Service() {
             stopSelf()
         }
         return START_NOT_STICKY
+    }
+
+    private fun pressAction(action: String) {
+        val current = buttons(this)
+        // A stale notification's time jump must never turn into a track change.
+        press(listOfNotNull(current.back, current.forward).firstOrNull { it.action == action })
+    }
+
+    private fun press(button: MediaButton?) {
+        val player = gecko ?: return
+        if (button == null || mayResume?.invoke() != true) return
+        if (button.seconds == 0) controls?.allowPlay()
+        when (button) {
+            MediaButton.NEXT -> player.nextTrack()
+            MediaButton.PREVIOUS -> player.previousTrack()
+            MediaButton.BACK, MediaButton.FORWARD ->
+                controls?.jump(button.seconds, SystemClock.elapsedRealtime())?.let { player.seekTo(it, false) }
+        }
     }
 
     private fun requestPlay() {
@@ -202,14 +266,22 @@ class MediaService : Service() {
             .putString(MediaMetadata.METADATA_KEY_TITLE, name)
             .putString(MediaMetadata.METADATA_KEY_ARTIST, if (private) "" else artist.ifBlank { site })
             .build())
-        session.setPlaybackState(PlaybackState.Builder()
-            .setActions(PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
-                PlaybackState.ACTION_STOP or (if (canNext) PlaybackState.ACTION_SKIP_TO_NEXT else 0L) or
-                (if (canPrevious) PlaybackState.ACTION_SKIP_TO_PREVIOUS else 0L))
+        val buttons = buttons(this)
+        val state = PlaybackState.Builder()
+        var actions = PlaybackState.ACTION_PLAY or PlaybackState.ACTION_PAUSE or PlaybackState.ACTION_PLAY_PAUSE or
+            PlaybackState.ACTION_STOP
+        // Android 13+ builds its buttons from PlaybackState. Supply numbered time jumps
+        // in the free Previous/Next slots, in the same order as the older notification.
+        for (button in listOfNotNull(buttons.back, buttons.forward)) {
+            actions = actions or button.transport
+            if (button.seconds != 0) state.addCustomAction(button.action, button.label, button.icon)
+        }
+        session.setPlaybackState(state.setActions(actions)
             .setState(if (playing) PlaybackState.STATE_PLAYING else PlaybackState.STATE_PAUSED,
                 PlaybackState.PLAYBACK_POSITION_UNKNOWN, 1f)
             .build())
-        val note = notification(name, by)
+        val note = notification(name, by, buttons)
+        FullScreenVideo.lent?.window()?.updatePip()
         // Every start ([update] starts it as a foreground service) is answered with startForeground,
         // paused or not: otherwise Android ends the whole app 10 seconds later. A page sends its title
         // while its player is paused too, after this service has left the foreground.
@@ -235,17 +307,11 @@ class MediaService : Service() {
         }
     }
 
-    private fun notification(name: String, by: String): Notification {
-        fun action(icon: Int, label: String, what: String) = Notification.Action.Builder(
-            android.graphics.drawable.Icon.createWithResource(this, icon), label,
-            PendingIntent.getForegroundService(this, what.hashCode(), Intent(this, MediaService::class.java).setAction(what),
-                PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)).build()
-        val b = if (Build.VERSION.SDK_INT >= 26) Notification.Builder(this, CHANNEL) else @Suppress("DEPRECATION") Notification.Builder(this)
-        val actions = listOfNotNull(
-            if (canPrevious) action(android.R.drawable.ic_media_previous, "Previous", PREVIOUS) else null,
-            if (playing) action(android.R.drawable.ic_media_pause, "Pause", PAUSE) else action(android.R.drawable.ic_media_play, "Play", PLAY),
-            if (canNext) action(android.R.drawable.ic_media_next, "Next", NEXT) else null,
-        )
+    private fun notification(name: String, by: String, buttons: MediaControls.Buttons): Notification {
+        val b = Notification.Builder(this, CHANNEL)
+        val actions = actions(this, buttons).map {
+            Notification.Action.Builder(it.icon, it.title, it.actionIntent).build()
+        }
         return b.setSmallIcon(R.drawable.ic_launcher_monochrome)
             .setContentTitle(name)
             .setContentText(by)

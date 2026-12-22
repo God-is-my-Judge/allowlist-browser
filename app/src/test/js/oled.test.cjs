@@ -36,6 +36,7 @@ function fixture(colors, { beforeRoot = false, failedConnections = 0 } = {}) {
     };
   }
   const window = events();
+  window.navigation = events();
   const document = {
     ...events(), hidden: false, documentElement: beforeRoot ? null : root,
     querySelectorAll: () => [root, ...elements].filter(el => el.hasAttribute(marker)),
@@ -139,6 +140,48 @@ test('same-document links and finished background transitions resample the site 
   page.document.emit('transitionend', { target: page.elements[1], propertyName: 'background-color' });
   page.drain();
   assert.deepEqual(page.marked(), [true, true]);
+});
+
+test('night reading stays black across chapter changes and switching tabs mid-transition', () => {
+  const night = 'rgb(20, 22, 26)';
+  const day = 'rgb(252, 252, 251)';
+  const page = fixture([night, day]);
+  const panel = page.elements[1];
+  page.set(90);
+  assert.deepEqual(page.marked(), [true, false]);
+
+  // The first read may catch a pale intermediate color as the reader changes to Night.
+  panel.color = 'rgb(155, 156, 157)';
+  page.update(panel);
+  panel.color = night;
+  page.document.emit('transitionend', { target: panel, propertyName: 'background-color' });
+  page.drain();
+  assert.deepEqual(page.marked(), [true, true]);
+
+  // A new chapter in the same document can replace the marked panel with an unmarked one.
+  panel.removeAttribute(marker);
+  page.window.navigation.emit('currententrychange');
+  page.drain();
+  assert.deepEqual(page.marked(), [true, true]);
+
+  page.document.hidden = true;
+  page.document.emit('visibilitychange');
+  const before = page.reads();
+  panel.removeAttribute(marker);
+  page.window.emit('popstate');
+  page.document.emit('transitionend', { target: panel, propertyName: 'background-color' });
+  page.drain();
+  assert.equal(page.reads(), before);
+  page.document.hidden = false;
+  page.document.emit('visibilitychange');
+  page.drain();
+  assert.deepEqual(page.marked(), [true, true]);
+  assert.equal(page.connections.length, 1);
+
+  page.set(0);
+  page.window.navigation.emit('currententrychange');
+  page.drain();
+  assert.deepEqual(page.marked(), [false, false]);
 });
 
 test('restored pages and transient native disconnects recover without a reload', () => {

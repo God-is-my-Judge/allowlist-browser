@@ -1,16 +1,16 @@
-GeckoView 162.0.20261214154921
+GeckoView 162.0.20261218144139
 
 Unmodified Mozilla engine. Source for this exact build:
-https://github.com/mozilla-firefox/firefox/commit/ce6adfe35a9021167733ceda961c17a59df8928b
+https://github.com/mozilla-firefox/firefox/commit/240969af5975604545e2a230c17bcb3868808f45
 
 MPL 2.0: https://www.mozilla.org/MPL/2.0/
 
 The engine contains components under additional licences, including LGPL 2.1. The MPL declaration is not a licence for every bundled component. Preserve the complete notices below and the corresponding source/replacement rights.
 
 The exact source tree includes vendored library sources and build scripts:
-https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/media/libsoundtouch
-https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/gfx/graphite2
-https://github.com/mozilla-firefox/firefox/tree/ce6adfe35a9021167733ceda961c17a59df8928b/media/ffvpx
+https://github.com/mozilla-firefox/firefox/tree/240969af5975604545e2a230c17bcb3868808f45/media/libsoundtouch
+https://github.com/mozilla-firefox/firefox/tree/240969af5975604545e2a230c17bcb3868808f45/gfx/graphite2
+https://github.com/mozilla-firefox/firefox/tree/240969af5975604545e2a230c17bcb3868808f45/media/ffvpx
 
 The following notices are extracted from this build's about:license page.
 Its original HTML remains inside the engine in assets/omni.ja.
@@ -5047,7 +5047,7 @@ org.jspecify:jspecify:1.0.0
 Declared licence: Apache-2.0
 Source: https://repo.maven.apache.org/maven2/org/jspecify/jspecify/1.0.0/jspecify-1.0.0-sources.jar
 
-org.mozilla.geckoview:geckoview:162.0.20261214154921
+org.mozilla.geckoview:geckoview:162.0.20261218144139
 Declared licence: MPL-2.0
 Source: See engine source availability notice.
 

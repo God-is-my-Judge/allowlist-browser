@@ -1,0 +1,12 @@
+{
+  "162.0.20261218144139": {
+    "release": "162.0.2",
+    "sums": "legal/evidence/mozilla/162.0.2/SHA512SUMS",
+    "evidence": "legal/evidence/mozilla/162.0.2",
+    "revisions": [
+      "240969af5975604545e2a230c17bcb3868808f45",
+      "b9752a64d66f3a56ba7c6ae2811da23650f41a50"
+    ],
+    "how": "tools/map-engine-source.py: tags FIREFOX_162_0_2_RELEASE and FIREFOX-ANDROID_162_0_2_RELEASE both at the engine commit; hg from Lando"
+  }
+}

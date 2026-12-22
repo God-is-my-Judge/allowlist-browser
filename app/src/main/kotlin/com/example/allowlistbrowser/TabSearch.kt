@@ -32,7 +32,7 @@ internal class TabSearch(
     private val pages: List<Page>,
     private val ports: PagePorts,
     /** Open a result: the tab, the text for Find in page, and its options. */
-    private val open: (Page, String, FindOptions) -> Unit,
+    private val open: (Page, String?, FindOptions) -> Unit,
     private val close: () -> Unit,
 ) {
     data class Page(
@@ -43,7 +43,7 @@ internal class TabSearch(
         val available: () -> Boolean,
     )
     /** [first]: with a pattern, the text of its first match (what Find in page then looks for). */
-    private data class Hit(val page: Page, val total: Int, val first: String? = null)
+    private data class Hit(val page: Page, val total: Int? = null, val first: String? = null, val fields: TabFields? = null)
     private data class Results(val term: String, val options: FindOptions, val hits: List<Hit>, val skipped: Int)
 
     private val selected = pages.filter(Page::recent).ifEmpty { pages }.toMutableSet()
@@ -68,7 +68,7 @@ internal class TabSearch(
 
     fun show() {
         if (dialog != null) return
-        val box = FindField(activity, "Text to find", options, withPattern = true) {
+        val box = FindField(activity, "Text, title or address", options, withPattern = true) {
             options = it
             FindOptions.save(activity, it)
         }
@@ -116,25 +116,29 @@ internal class TabSearch(
                 else -> "${hits.size} matching tabs"
             }))
             if (unavailable > 0) {
-                output.addView(note(if (unavailable == 1) "1 tab couldn’t be searched or has changed"
-                    else "$unavailable tabs couldn’t be searched or have changed"))
+                output.addView(note(if (unavailable == 1) "1 tab’s page text is unavailable or has changed"
+                    else "$unavailable tabs have unavailable or changed page text"))
             }
             for (hit in hits) {
-                val matches = when {
-                    hit.total <= 0 -> "Match found"
-                    hit.total == 1 -> "1 match"
-                    hit.total >= MAX_MATCHES -> "${MAX_MATCHES}+ matches"
-                    else -> "${hit.total} matches"
-                } + (hit.first?.let { " · first: “${it.take(40)}${if (it.length > 40) "…" else ""}”" } ?: "")
+                val inPage = when {
+                    hit.total == null -> null
+                    hit.total <= 0 -> "Match in page"
+                    hit.total == 1 -> "1 match in page"
+                    hit.total >= MAX_MATCHES -> "${MAX_MATCHES}+ matches in page"
+                    else -> "${hit.total} matches in page"
+                }
+                val matches = listOfNotNull(hit.fields?.label, inPage).joinToString(" · ") +
+                    (hit.first?.let { " · first: “${it.take(40)}${if (it.length > 40) "…" else ""}”" } ?: "")
                 output.addView(Ui.button(activity, "${hit.page.title}\n${AddressText.tabPreview(hit.page.address)} · $matches") {
                     if (!hit.page.available()) {
                         drawResults()
                     } else {
-                        keep = true
+                        keep = hit.total != null
                         resultsScroll = scroll.scrollY
                         window.dismiss()
                         // A pattern's result opens Find in page at its first match, exactly as written.
-                        if (hit.first != null) open(hit.page, hit.first, FindOptions(matchCase = true))
+                        if (hit.total == null) open(hit.page, null, found.options)
+                        else if (hit.first != null) open(hit.page, hit.first, FindOptions(matchCase = true))
                         else open(hit.page, found.term, found.options.copy(pattern = false))
                     }
                 }.apply {
@@ -168,13 +172,30 @@ internal class TabSearch(
             output.addView(note("Searching open tabs…"))
             val searchButton = window.getButton(AlertDialog.BUTTON_POSITIVE)
             searchButton.isEnabled = false
-            val finished = { found: Results ->
-                results = found
-                searchButton.isEnabled = true
-                drawResults()
+            // Check only the chosen regular tabs. Match the full local address even when
+            // its preview is shortened. A title and a page hit still produce just one row.
+            val term = query
+            val stamp = ++generation
+            worker.execute {
+                val fields = targets.associateWith { TabFields.matching(it.title, it.address, term, chosen, pattern) }
+                handler.post {
+                    if (generation != stamp) return@post
+                    val finished = { found: Results ->
+                        val body = found.hits.associateBy { it.page }
+                        val rows = targets.mapNotNull { page ->
+                            val fieldHit = fields[page]
+                            body[page]?.copy(fields = fieldHit) ?: fieldHit?.let { Hit(page, fields = it) }
+                        }
+                        results = found.copy(hits = rows)
+                        searchButton.isEnabled = true
+                        drawResults()
+                    }
+                    val available = targets.filter { it.available() }
+                    if (available.isEmpty()) finished(Results(term, chosen, emptyList(), 0))
+                    else if (pattern != null) runPatternSearch(term, chosen, pattern, available, finished)
+                    else runSearch(term, chosen, available, finished)
+                }
             }
-            if (pattern != null) runPatternSearch(query, chosen, pattern, targets, finished)
-            else runSearch(query, chosen, targets, finished)
         }
 
         // A schedule closed a page while this is open: drop its tab and result now, keeping
@@ -198,7 +219,7 @@ internal class TabSearch(
         window.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { submit() }
         field.setOnEditorActionListener { _, action, _ ->
             if (action != EditorInfo.IME_ACTION_SEARCH) return@setOnEditorActionListener false
-            if (pending.isEmpty()) submit()
+            if (window.getButton(AlertDialog.BUTTON_POSITIVE).isEnabled) submit()
             true
         }
         drawResults()

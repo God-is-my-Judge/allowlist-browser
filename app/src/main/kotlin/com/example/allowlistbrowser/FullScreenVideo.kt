@@ -29,8 +29,8 @@ internal object FullScreenVideo {
         var size: Pair<Int, Int>?,
         /** Its player is playing. */
         var playing: Boolean,
-        /** Pauses the video: the small window's ✕. */
-        val pause: () -> Unit,
+        /** The small window's playback buttons and its close button follow this player. */
+        val media: () -> org.mozilla.geckoview.MediaSession?,
         /** The window is laid out: the browser lets go of the page, for the window to show it. */
         val handOver: () -> Unit,
         /**

@@ -208,7 +208,7 @@ class VideoActivity : Activity() {
     /** The small window's ✕: the video stops, and the page goes back to the browser out of full screen. */
     private fun dismiss() {
         val lent = lent ?: return
-        lent.pause()
+        lent.media()?.pause()
         if (lent.session.isOpen) runCatching { lent.session.exitFullScreen() }
         returnToBrowser()
     }
@@ -377,6 +377,8 @@ class VideoActivity : Activity() {
         val page = pinnedSize ?: (geckoView.width to geckoView.height).takeIf { it.first > 0 && it.second > 0 }
         val (w, h) = videoSize?.let { VideoWindow.ratio(it, videoBars) } ?: VideoWindow.ratio(page)
         return PictureInPictureParams.Builder().setAspectRatio(Rational(w, h)).apply {
+            // Android's automatic PiP controls omit custom media actions such as Back 15.
+            setActions(MediaService.videoActions(this@VideoActivity, lent?.media?.invoke()))
             if (page != null && videoSize != null && !inPip) {
                 val at = IntArray(2).also { geckoView.getLocationInWindow(it) }
                 val v = VideoWindow.videoInPage(page, videoSize, videoBars)
@@ -390,7 +392,7 @@ class VideoActivity : Activity() {
     }
 
     /** Android 12 on shrinks to the window by itself on the swipe home, when told it may. */
-    private fun updatePip() {
+    internal fun updatePip() {
         if (lent == null || !packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)) return
         runCatching { setPictureInPictureParams(pipParams()) }
     }

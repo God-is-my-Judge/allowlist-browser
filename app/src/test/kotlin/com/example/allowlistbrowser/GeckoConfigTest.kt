@@ -4,6 +4,9 @@ import com.example.allowlistbrowser.Allowlist.Entry
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import org.mozilla.geckoview.GeckoSession
+import java.io.File
+import java.util.jar.JarFile
 
 class GeckoConfigTest {
     private val hosts = Allowlist(listOf(Entry("wikipedia.org", subdomains = true), Entry("bücher.example"))).entries
@@ -26,6 +29,35 @@ class GeckoConfigTest {
         val pacLine = y.lines().first { it.contains("autoconfig_url") }
         assertTrue(pacLine.contains("data:application/x-ns-proxy-autoconfig,function%20FindProxyForURL"))
         assertFalse("nothing unencoded in the URL", pacLine.substringAfter(",").trimEnd('"').any { it in " '\"{};=" })
+    }
+
+    @Test fun aLoginFormCannotStartTheExcludedPasskeyClient() {
+        for (connections in listOf(hosts, null)) {
+            val prefs = GeckoConfig.yaml(connections).lines()
+            assertTrue("  security.webauth.webauthn: false" in prefs)
+            assertTrue("  security.webauthn.enable_conditional_mediation: false" in prefs)
+        }
+    }
+
+    /** Review new callers on engine upgrades before they can fail inside a native callback. */
+    @Test fun onlyTheDisabledPasskeyCodeReferencesPlayServices() {
+        val source = requireNotNull(GeckoSession::class.java.protectionDomain?.codeSource)
+        val engine = File(source.location.toURI())
+        val reviewed = setOf(
+            "org/mozilla/gecko/util/WebAuthnUtils.class",
+            "org/mozilla/geckoview/WebAuthnTokenManager.class",
+        )
+        JarFile(engine).use { jar ->
+            val unexpected = jar.entries().asSequence()
+                .filter { it.name.endsWith(".class") && it.name !in reviewed }
+                .filter { entry ->
+                    // Class references use slashes. A reflective lookup can use the dotted form.
+                    val bytes = jar.getInputStream(entry).use { it.readBytes() }
+                    val text = bytes.toString(Charsets.ISO_8859_1)
+                    "com/google/android/gms/" in text || "com.google.android.gms." in text
+                }.map { it.name }.toList()
+            assertTrue("Check GeckoView references to excluded Play services classes in $unexpected", unexpected.isEmpty())
+        }
     }
 
     @Test fun anyHostWhenBlockingIsOff() {
