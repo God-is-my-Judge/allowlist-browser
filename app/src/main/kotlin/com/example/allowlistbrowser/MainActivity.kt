@@ -140,6 +140,7 @@ class MainActivity : Activity() {
         var firstPage = true
         var pendingReader: String? = null // a new background tab waits until it is selected
         var loadFinished = false
+        var documentLoaded = false       // stays true across same-document navigations
         var interacted = false
         var edited = false               // prefer keeping a form in memory, never store the input
         var previewId: String? = null
@@ -206,6 +207,7 @@ class MainActivity : Activity() {
     private lateinit var webDownloads: BrowserDownloads
     private val pageOutput by lazy { PageOutput(this) }
     private lateinit var content: FrameLayout
+    private var youtubeNotice: YouTubeFocusNotice? = null
     private lateinit var tabSwitcher: LinearLayout
     private lateinit var tabTools: LinearLayout          // Duplicate tab (current tab) and Copy URLs
     private lateinit var cancelTop: TextView             // a tab preview's Cancel bars
@@ -713,7 +715,7 @@ class MainActivity : Activity() {
                     selectAll()
                 } else {
                     fitAddress()
-                    post { tryNewTabReader() }
+                    post { tryNewTabReader(); updateYouTubeNotice() }
                 }
             }
             addOnLayoutChangeListener { _, l, _, r, _, oldL, _, oldR, _ ->
@@ -935,6 +937,7 @@ class MainActivity : Activity() {
             // A notice or the new-tab page showing or going away lays this out again.
             viewTreeObserver.addOnGlobalLayoutListener { hideCovered() }
         }
+        if (settings.youtubeFocus) youtubeNotice = YouTubeFocusNotice(content)
         chrome = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL }
         root = FrameLayout(this).apply {
             isFocusableInTouchMode = true       // takes focus from the address bar after "Go"
@@ -1801,6 +1804,8 @@ class MainActivity : Activity() {
                 if (session != tab.session) return
                 tab.pendingReader = null
                 tab.loadFinished = false
+                tab.documentLoaded = false
+                if (tab === current) youtubeNotice?.hide()
                 tab.interacted = false
                 tab.edited = false
                 tab.documentVersion++
@@ -1831,6 +1836,7 @@ class MainActivity : Activity() {
                     tab.connection.loaded(tab.url)
                     refreshConnection(tab)
                     documentReady(tab)
+                    if (tab === current) updateYouTubeNotice()
                     recordHistory(tab)
                 }
             }
@@ -1949,6 +1955,7 @@ class MainActivity : Activity() {
         tab.scrollY = 0
         tab.documentVersion++
         tab.loadFinished = false
+        tab.documentLoaded = false
         tab.loadProgress = null
         tab.awaitingStart = false
         tab.requested = null
@@ -2683,7 +2690,24 @@ class MainActivity : Activity() {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) tryNewTabReader()
+        if (hasFocus) {
+            tryNewTabReader()
+            updateYouTubeNotice()
+        }
+    }
+
+    /** The top-level tab must actually be on screen. A successful document can move
+     * to or from YouTube's home route without another page-load callback. */
+    private fun updateYouTubeNotice() {
+        val note = youtubeNotice ?: return
+        if (note.finished) return
+        val tab = current
+        if (tab == null || !tab.documentLoaded || tab.session !== geckoView.session ||
+            tab.requested != null || tab.loadProgress != null || tab.start || tab.blocked != null ||
+            wholeScreenOn || tabSwitcher.visibility == View.VISIBLE || startPage.visibility == View.VISIBLE ||
+            noticePage.visibility == View.VISIBLE) return note.hide()
+        if (!started || !hasWindowFocus() || isFinishing || isDestroyed || address.hasFocus()) return
+        note.update(tab.url, tab.temporary)
     }
 
     /** Either callback may arrive first. Only a successful load with a committed URL consumes
@@ -2692,6 +2716,7 @@ class MainActivity : Activity() {
         if (!tab.loadFinished || tab.requested != null || tab.awaitingStart) return
         val url = searchableAddress(tab) ?: return
         tab.loadFinished = false
+        tab.documentLoaded = true
         if (tab.firstPage) {
             tab.firstPage = false
             if (!tab.interacted && Ui.prefs(this).getBoolean(NEW_TAB_READER, false)) {
@@ -2883,6 +2908,7 @@ class MainActivity : Activity() {
         showAddress(if (tab.start) "" else tab.blocked?.let { tab.blockedUrl ?: tab.url } ?:
             tab.requested ?: tab.url ?: tab.stoppedUrl ?: "")
         if (tabSwitcher.visibility == View.VISIBLE) drawTabList()
+        updateYouTubeNotice()
     }
 
     /** What the bar stands for now; shown as it fits unless the person is typing in it. */
@@ -2980,6 +3006,7 @@ class MainActivity : Activity() {
         // Kept after it closes, so the screen reader can say that too.
         if (Build.VERSION.SDK_INT >= 28 && show) tabSwitcher.accessibilityPaneTitle = "Tabs, ${tabs.size} open"
         tabSwitcher.visibility = if (show) View.VISIBLE else View.GONE
+        updateYouTubeNotice()
         dailyTimeChanged()
         if (show) showOpenedBehind(null)
         hideCovered()
@@ -3262,6 +3289,7 @@ class MainActivity : Activity() {
             restoreVisiblePage(tab)
         }
         startPage.visibility = if (show) View.VISIBLE else View.GONE
+        updateYouTubeNotice()
         dailyTimeChanged()
         if (show) noticePage.visibility = View.GONE
         drawLoadProgress()
@@ -3616,6 +3644,7 @@ class MainActivity : Activity() {
             startPage.visibility = View.GONE
             drawBlockReason(tab)
             noticePage.visibility = View.VISIBLE
+            youtubeNotice?.hide()
             drawAsk(tab)
             showAddress(if (why.isEmpty()) "" else url ?: what)
         }
@@ -3936,6 +3965,7 @@ class MainActivity : Activity() {
     private fun wholeScreen(on: Boolean) {
         if (wholeScreenOn == on) return pageScroll.reset(current?.scrollY ?: 0)
         wholeScreenOn = on
+        updateYouTubeNotice()
         hideSystemBars(on)
         if (Build.VERSION.SDK_INT in 28..34) window.attributes = window.attributes.apply {
             layoutInDisplayCutoutMode = if (on && videoFill.on) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES

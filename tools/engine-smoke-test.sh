@@ -1,5 +1,6 @@
 #!/usr/bin/env bash
-# Checks that a debug build really browses with its engine, on its own headless emulator.
+# Checks that a build really browses with its engine, on its own headless emulator. The "smoke" build
+# is the release's optimized code with test logging on; a debug build works too, but skips R8.
 # The unit tests check the app's rules; this checks the engine underneath them:
 #
 #   1. an allowed page (read.csbible.com, on the starter list) loads,
@@ -8,13 +9,13 @@
 #   4. incoming links reuse an empty tab and preserve a loaded page,
 #   5. nothing crashed, and the filter never reported that it couldn't start.
 #
-#   tools/engine-smoke-test.sh app/build/outputs/apk/public/debug/app-public-x86_64-debug.apk [LOGDIR]
+#   tools/engine-smoke-test.sh app/build/outputs/apk/public/smoke/app-public-x86_64-smoke.apk [LOGDIR]
 #
 # Needs the internet (the allowed page is real). Uses its own emulator, "allowlist-engine-check",
 # on port 5600 (SMOKE_PORT), created on first use, wiped each run and shut down at the end; it never
 # touches any other emulator. Exit 0: passed; 1: failed; 2: couldn't run the test (emulator, network).
 set -uo pipefail
-APK="${1:?the debug APK to test}"
+APK="${1:?the smoke or debug APK to test}"
 LOGDIR="${2:-$(mktemp -d)}"; mkdir -p "$LOGDIR"
 SDK="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export JAVA_HOME="${JAVA_HOME:-${JAVA_HOME_ANDROID:-$HOME/Android/jdk-21}}"

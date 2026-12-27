@@ -9,7 +9,7 @@ const read = name => fs.readFileSync(path.join(dir, name), 'utf8');
 const css = read('youtube-focus.css');
 const script = read('youtube-focus.js');
 
-test('YouTube focus is opt-in, scoped and follows same-document navigation', async () => {
+test('YouTube focus honors the saved switch, stays scoped and follows same-document navigation', async () => {
   const entry = JSON.parse(read('manifest.json')).content_scripts.find(s => s.js.includes('youtube-focus.js'));
   assert.equal(entry.css_origin, 'user');
   assert.ok(entry.css.includes('youtube-focus.css') && entry.all_frames);
@@ -64,7 +64,7 @@ function launch(chrome, profile) {
   return { child, send };
 }
 
-test('rendered mobile YouTube watch page hides comments, Shorts and suggestions without hiding the player', async t => {
+test('rendered YouTube pages hide distractions and keep the player, mobile navigation and search results', async t => {
   function warn(reason) {
     const warning = 'YouTube live check inconclusive. ' + reason;
     if (process.env.REQUIRE_LIVE_YOUTUBE === '1') assert.fail(warning);
@@ -97,6 +97,14 @@ test('rendered mobile YouTube watch page hides comments, Shorts and suggestions 
       'const count=()=>[...document.body.children].filter(visible).length;const counts=[count()];' +
       'for(const mode of ["watch","other"]){document.documentElement.dataset.allowlistYoutube=mode;counts.push(count())}return counts})()');
     assert.deepEqual(fixture, [4, 1, 2], 'YouTube focus CSS failed the visibility check');
+    const navigation = await evaluate('(()=>{' + visible +
+      'document.body.innerHTML="<ytm-pivot-bar-item-renderer><div class=pivot-w2w>Home</div></ytm-pivot-bar-item-renderer>' +
+      '<ytm-pivot-bar-item-renderer><div role=tab class=pivot-shorts>Shorts</div></ytm-pivot-bar-item-renderer>' +
+      '<ytm-pivot-bar-item-renderer><div class=pivot-you>You</div></ytm-pivot-bar-item-renderer>";' +
+      'const shown=()=>[...document.body.children].filter(visible).map(n=>n.textContent);' +
+      'delete document.documentElement.dataset.allowlistYoutube;const all=shown();' +
+      'document.documentElement.dataset.allowlistYoutube="home";return [all,shown()]})()');
+    assert.deepEqual(navigation, [['Home','Shorts','You'],['Home','You']], 'Mobile navigation must hide only Shorts when enabled');
     const desktop = await evaluate('(()=>{' + visible +
       'document.body.innerHTML="<video></video><ytd-comments>comments</ytd-comments><div id=related>suggestions</div><ytd-rich-grid-renderer>home</ytd-rich-grid-renderer><ytd-reel-shelf-renderer>shorts</ytd-reel-shelf-renderer><a href=/results>search</a>";' +
       'return ["home","watch","other"].map(mode=>{document.documentElement.dataset.allowlistYoutube=mode;' +
@@ -152,6 +160,26 @@ test('rendered mobile YouTube watch page hides comments, Shorts and suggestions 
     t.diagnostic('Search before/after [ordinary videos, Shorts links, Shorts cards] ' + JSON.stringify(search));
     assert.ok(search[0][0] && search[1][0], 'Regular YouTube results must remain visible');
     assert.deepEqual(search[1].slice(1), [0,0], 'Shorts are visible in YouTube search. Update youtube-focus.css.');
+    // Mobile Home can still show a Shorts tab with no link, even when search passes.
+    await call('Page.navigate', { url: 'https://m.youtube.com/' });
+    let homeReady = false;
+    for (let i = 0; i < 18 && !homeReady; i++) {
+      await pause(500);
+      homeReady = await evaluate('location.pathname === "/" && document.querySelectorAll("ytm-pivot-bar-item-renderer").length >= 2');
+    }
+    if (!homeReady) return warn('Mobile YouTube homepage navigation unavailable. Check its markup.');
+    const home = await evaluate(`(()=>{ ${style} ${visible}
+      const items = [...document.querySelectorAll('ytm-pivot-bar-item-renderer')].filter(visible);
+      const shorts = items.filter(n => n.querySelector('.pivot-shorts, a[href^="/shorts"], [tab-identifier="FEshorts"]') ||
+        n.textContent.trim().toLowerCase() === 'shorts');
+      const count = () => [shorts.filter(visible).length, items.filter(n => !shorts.includes(n) && visible(n)).length];
+      const before = count();
+      document.documentElement.dataset.allowlistYoutube = 'home';
+      return [before, count()];
+    })()`);
+    t.diagnostic('Homepage before/after [Shorts tab, other tabs] ' + JSON.stringify(home));
+    assert.ok(home[0][0] && home[0][1], 'Could not identify Shorts and the other mobile home tabs. Check current markup.');
+    assert.deepEqual(home[1], [0, home[0][1]], 'YouTube home must hide Shorts and keep the other tabs.');
   } catch (error) {
     if (error instanceof assert.AssertionError) throw error;
     warn(error.message);

@@ -114,8 +114,10 @@ Returning rechecks the page before the user can resume. Only the speed is saved 
 
 - **Android 8.0 and later**, aimed at GrapheneOS phones without another browser. Kotlin, no
   Google Play services.
-- **Engine:** Mozilla's GeckoView (the engine of Firefox for Android), bundled unmodified, so the
-  app needs neither the System WebView nor another browser.
+- **Engine:** Mozilla's GeckoView (the engine of Firefox for Android), bundled from Mozilla's
+  own build, so the app needs neither the System WebView nor another browser. Release builds go
+  through R8, which drops unused Java and Kotlin code and shortens internal names; the native
+  engine is unchanged.
 - **Sign-in forms.** Both editions exclude the Google Play services FIDO client. Before the
   first page loads, `GeckoConfig` disables WebAuthn and conditional passkey suggestions.
   Otherwise a sign-in form such as Amazon’s can trigger `WebAuthnTokenManager` while checking

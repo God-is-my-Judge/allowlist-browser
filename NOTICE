@@ -42,8 +42,9 @@ Not covered by that licence:
   Anyone reusing this code should follow those publishers' quotation terms, or replace the file
   with their own verses (any translation; see Settings › Verses in the app).
 
-- Mozilla GeckoView, downloaded at build time from maven.mozilla.org and bundled unmodified in the
-  APK: Mozilla Public License 2.0 and the other licences in
+- Mozilla GeckoView, downloaded at build time from maven.mozilla.org. The native engine is bundled
+  unchanged; R8, Android's build optimizer, removes unused Java and Kotlin code and shortens
+  internal names. Mozilla Public License 2.0 and the other licences in
   app/src/main/assets/notices/geckoview.txt, which also names the exact engine source.
 
 - Other runtime libraries: see app/src/main/assets/notices/runtime-dependencies.txt and

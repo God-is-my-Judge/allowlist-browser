@@ -40,8 +40,8 @@ android {
     defaultConfig {
         minSdk = 26          // Android 8.0
         targetSdk = 37
-        versionCode = 88
-        versionName = "0.9.63"
+        versionCode = 89
+        versionName = "0.9.64"
         buildConfigField("String", "SAFE_BROWSING_KEY", "\"$safeBrowsingKey\"")
     }
 
@@ -110,13 +110,26 @@ android {
         // Local review APK. Its list, PIN and app storage are independent of the installed browser.
         create("preview") {
             initWith(getByName("release"))
+            optimization { enable = true }
             applicationIdSuffix = ".preview"
             matchingFallbacks += "release"
         }
         release {
-            isMinifyEnabled = false
+            // R8 removes unused code, optimizes the rest and shortens its names; Google Play expects
+            // it of an app with this much code (most of it libraries GeckoView needs). GeckoView brings its own
+            // keep rules and the app looks nothing up by class name, so src/main/keepRules only says
+            // that Play services is missing on purpose.
+            optimization { enable = true }
             // Not debuggable, so no one can read or change the app's files (the list, the PIN)
             // over a USB cable. Signed per edition (above).
+        }
+        // The release's optimized code with the log lines tools/engine-smoke-test.sh reads
+        // (src/smoke/AndroidManifest.xml). For the emulator only: always signed with the debug key.
+        create("smoke") {
+            initWith(getByName("release"))
+            optimization { enable = true }
+            signingConfig = signingConfigs.getByName("debug")
+            matchingFallbacks += "release"
         }
     }
 }

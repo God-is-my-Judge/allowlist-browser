@@ -125,9 +125,11 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 - **Since last Admin login** shows each time group's daily average and highest day, and the latest
   changes to the lists and rules, grouped by date. Anyone can see the current period.
   The Admin section also shows which blocks affect the allowlist now. No visits or refused attempts are listed.
-- **YouTube without the pull** (**Admin › Site rules › YouTube**, off unless chosen) hides
-  comments, Shorts and recommendations. Videos, search, subscriptions and channels stay. YouTube
-  changes its pages often, so this can miss things after a change.
+- **YouTube without the pull** hides Shorts, comments and recommendations by default.
+  Videos, search, subscriptions and channels stay available. A one-time note on the YouTube
+  homepage explains how to change this. Your trusted partner can search Settings for
+  **YouTube** and open **YouTube without the pull** with the PIN. YouTube changes its pages
+  often, so this can miss things after a change.
 - **Read aloud** in Reader uses the phone's own text-to-speech with an installed offline voice. Hold a
   word and choose **Read from here**, pause and resume, or set the speed from 0.5× to 2×. Reader
   highlights and follows the words, or short passages if the voice doesn't report each word.
@@ -279,9 +281,10 @@ into it:
     io.github.god_is_my_judge.allowlist
     BD:40:72:3E:BB:ED:78:03:F2:DB:50:79:A4:AC:37:96:49:CC:F4:D5:01:EF:0C:49:92:E2:87:4D:5C:29:30:7C
 
-The source for each release is at its tag. Most of the download is Mozilla’s GeckoView, included
-unmodified at the build named in the engine licences; the app’s own code is a small and readable
-part of it. Everything that ships is listed in
+The source for each release is at its tag. Most of the download is Mozilla’s GeckoView, at the
+build named in the engine licences; the app’s own code is a small and readable part of it. Release
+builds go through R8, Android’s optimizer, which removes unused Java and Kotlin code and shortens
+internal names. Each release’s `mapping.txt` translates them back. Everything that ships is listed in
 [legal/runtime-inventory.json](legal/runtime-inventory.json), including the absence of any analytics
 or advertising library.
 

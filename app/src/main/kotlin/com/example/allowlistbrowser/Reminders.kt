@@ -186,7 +186,8 @@ object Reminders {
                     "Keep a way for your trusted partner to install updates.",
                 ENGINE to
                     "Allowlist Browser shows pages with GeckoView, the browser engine Mozilla builds for Android " +
-                    "and uses in Firefox. It’s included unmodified. The licence notices, and the source for the " +
+                    "and uses in Firefox. It’s Mozilla’s own build, with unused code left out to make the app " +
+                    "smaller. The licence notices, and the source for the " +
                     "exact engine build in this app, are under Settings › About and licences › Engine " +
                     "licences. This app isn’t made by Mozilla and isn’t affiliated with it."),
             detailLink = "If you use GrapheneOS, tap here." to GRAPHENE)

@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Turns on the log lines tools/engine-smoke-test.sh reads. The code is the release's. -->
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
+    <application android:debuggable="true" tools:ignore="HardcodedDebugMode" />
+</manifest>

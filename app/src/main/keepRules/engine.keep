@@ -1,0 +1,3 @@
+# Play services is left out on purpose (see the geckoview dependency in build.gradle.kts), and
+# GeckoConfig keeps the engine's WebAuthn code, the only code that refers to it, switched off.
+-dontwarn com.google.android.gms.**

@@ -47,7 +47,7 @@ class Policy(
     private val generalAccess: TimeGroup? = null,
     private val pause: GeneralAccessPause = GeneralAccessPause.None,
     private val limits: DailyLimits? = null,
-    private val youtubeFocus: Boolean = false,
+    private val youtubeFocus: Boolean = YouTubeFocus.DEFAULT,
     blockUntil: Map<Pages.Page, Instant> = emptyMap(),
     siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
 ) {

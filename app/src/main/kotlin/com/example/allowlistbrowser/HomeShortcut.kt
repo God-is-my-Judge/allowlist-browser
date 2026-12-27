@@ -13,6 +13,7 @@ import android.widget.LinearLayout
 import android.widget.TextView
 import android.widget.Toast
 import java.util.UUID
+import kotlin.concurrent.thread
 
 /** A launcher link enters the same checked navigation path as a link from another app. */
 internal fun addHomeShortcut(activity: Activity, url: String, title: String, valid: () -> Boolean) {
@@ -51,15 +52,19 @@ internal fun addHomeShortcut(activity: Activity, url: String, title: String, val
                 Toast.makeText(activity, "The page or its access changed.", Toast.LENGTH_SHORT).show()
                 return@setPositiveButton
             }
-            val sent = runCatching {
-                val shortcut = ShortcutInfo.Builder(activity, UUID.randomUUID().toString())
-                    .setShortLabel(name.text.toString().trim().ifEmpty { host })
-                    .setIcon(Icon.createWithResource(activity, R.drawable.ic_app))
-                    .setIntent(Intent(activity, OpenWebLinkActivity::class.java)
-                        .setAction(Intent.ACTION_VIEW).setData(Uri.parse(page.url)))
-                    .build()
-                manager.requestPinShortcut(shortcut, null)
-            }.getOrDefault(false)
-            if (!sent) failed()
+            val label = name.text.toString().trim().ifEmpty { host }
+            // Android asks for shortcut work to stay off the main thread.
+            thread(name = "Home screen shortcut") {
+                val sent = runCatching {
+                    val shortcut = ShortcutInfo.Builder(activity, UUID.randomUUID().toString())
+                        .setShortLabel(label)
+                        .setIcon(Icon.createWithResource(activity, R.drawable.ic_app))
+                        .setIntent(Intent(activity, OpenWebLinkActivity::class.java)
+                            .setAction(Intent.ACTION_VIEW).setData(Uri.parse(page.url)))
+                        .build()
+                    manager.requestPinShortcut(shortcut, null)
+                }.getOrDefault(false)
+                if (!sent) activity.runOnUiThread { failed() }
+            }
         }.show()
 }

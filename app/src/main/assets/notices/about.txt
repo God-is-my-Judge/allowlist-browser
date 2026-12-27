@@ -24,4 +24,4 @@ Allowlist Browser is free software: you can share it and change it under the GNU
 
 ## Engine
 
-Mozilla GeckoView is included unmodified. Some components are covered by the GNU Lesser General Public License (LGPL) 2.1. The licence notices and the source address for the exact engine build are available under Engine licences. This independent app is not affiliated with Mozilla or Blue Letter Bible.
+This app uses Mozilla's own build of GeckoView. Android's build tools remove Java and Kotlin code the app doesn't use and shorten internal names. The native engine is unchanged. Some components are covered by the GNU Lesser General Public License (LGPL) 2.1. The licence notices and the source address for the exact engine build are available under Engine licences. This independent app is not affiliated with Mozilla or Blue Letter Bible.

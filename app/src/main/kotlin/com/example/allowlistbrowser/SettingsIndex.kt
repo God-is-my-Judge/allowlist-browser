@@ -66,7 +66,7 @@ internal fun settingsIndex(safeBrowsing: Boolean, previews: Boolean) = buildList
     item(GROUPS, "Time groups", aliases = "days windows hours access schedule")
     item(GROUPS, "Shared daily limit", "Time groups", "Add or edit a time group", "minutes budget timer cumulative")
     item(GROUPS, "Time remaining warning", "Time groups", "Enable a shared daily limit in a group", "minutes reminder alert")
-    item(RULES, "YouTube without the pull", "YouTube", aliases = "focus hide shorts comments recommendations related videos")
+    item(RULES, "YouTube without the pull", "YouTube", aliases = "focus hide disable youtube shorts comments recommendations related videos")
     item(RULES, "Helper hosts", "Also allow", aliases = "extras add pictures scripts styles")
     item(RULES, "Block pictures, scripts and styles from other sites", aliases = "third party")
     item(RULES, "Let listed sites open files you choose", aliases = "upload picker")

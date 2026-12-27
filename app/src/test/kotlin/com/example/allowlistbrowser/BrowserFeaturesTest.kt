@@ -18,16 +18,43 @@ class BrowserFeaturesTest {
     private val base = Settings(sites = listOf(Entry("youtube.com", true)), home = "")
     private val day = LocalDate.of(2026, 12, 21)
 
-    @Test fun youtubeIsOptionalAndDoesNotRestrictOrdinaryVideos() {
+    @Test fun youtubeFocusDefaultsOnAndAnExplicitOptOutSurvivesSavingAndBackup() {
+        assertTrue(Settings.starter.youtubeFocus)
+        assertTrue(base.youtubeFocus)
+        val legacy = base.encode().lines().filterNot { it.startsWith("youtube-focus ") }.joinToString("\n")
+        assertEquals(base, Settings.decode(legacy))
+        assertEquals(base, Settings.decode(base.encode()))
+        val off = base.copy(youtubeFocus = false)
+        assertEquals(off, Settings.decode(off.encode()))
+        val store = Store(folder.root)
+        store.save(off)
+        assertEquals(off, Store(folder.root).settings())
+        val copy = ListFile.encode(off, null, emptyList(), "2026-12-26", "test")
+        assertEquals(off, ListFile.decode(copy).lists.single().settings)
+        assertFalse(off.addingFrom(base.adding(example), setOf(example.listKey)).youtubeFocus)
+    }
+
+    @Test fun youtubeNoticeRecognizesOnlyTheHomepage() {
+        for (url in listOf("https://youtube.com", "https://www.youtube.com/", "https://m.youtube.com/?app=m",
+            "https://WWW.YOUTUBE.COM:443/?hl=en#top")) assertTrue(url, YouTubeFocus.isHome(url))
+        for (url in listOf("https://youtube.com/watch?v=a", "https://www.youtube.com/shorts/a",
+            "https://m.youtube.com/results?search_query=study", "https://youtube.com/@channel",
+            "https://www.youtube.com/feed/subscriptions", "https://youtube.com/playlist?list=a",
+            "https://www.youtube.com/embed/id", "https://m.youtube.com/#/watch?v=a",
+            "https://music.youtube.com/", "https://youtu.be/", "https://youtube.com.example.org/",
+            "https://notyoutube.com/", "https://www.youtube.com:8080/", "http://youtube.com/", "about:blank"))
+            assertFalse(url, YouTubeFocus.isHome(url))
+        assertFalse(YouTubeFocus.isHome(null))
+    }
+
+    @Test fun youtubeFocusBlocksShortsByDefaultAndDoesNotRestrictOrdinaryVideos() {
         val shorts = "https://m.youtube.com/shorts/abc?feature=share"
-        assertTrue(base.policy().allowsPage(shorts))
+        assertTrue(base.copy(youtubeFocus = false).policy().allowsPage(shorts))
         assertTrue(Allowlist.parseAddress(shorts)!!.isYouTubeShort())
         assertFalse(Allowlist.parseAddress("https://notyoutube.com/shorts/123")!!.isYouTubeShort())
         assertFalse(Allowlist.parseAddress("https://youtube.com/watch?next=/shorts/123")!!.isYouTubeShort())
-        val s = base.copy(youtubeFocus = true)
-        assertEquals(s, Settings.decode(s.encode()))
         assertNull(Settings.decode(base.encode() + "youtube-focus invalid\n"))
-        val policy = s.policy()
+        val policy = base.policy()
         assertFalse(policy.allowsPage(shorts))
         assertFalse(policy.allowsPage("https://youtube.com/shorts?x=1"))
         assertTrue(policy.allowsPage("https://m.youtube.com/watch?v=abc"))
@@ -154,7 +181,7 @@ class BrowserFeaturesTest {
         review.charge(setOf("Study"), 240000, now)
         review.login(emptyList(), now.toLocalDate())
         assertTrue(review.summary(emptyList(), true).contains("2 min · 3 min"))
-        val changes = AdminReview.changes(base, base.adding(example).copy(youtubeFocus = true))
+        val changes = AdminReview.changes(base, base.adding(example).copy(youtubeFocus = false))
         assertTrue(changes.any { "example.org" in it })
         assertTrue(changes.any { "YouTube" in it })
     }
@@ -162,6 +189,8 @@ class BrowserFeaturesTest {
     @Test fun searchIncludesProtectedSettingsAndFiltersUnavailableBuildOptions() {
         val items = settingsIndex(safeBrowsing = false, previews = false)
         assertTrue(items.single { it.matches("admin shorts") }.screen.admin)
+        assertTrue(items.matching("youtube").any { it.screen.admin && it.name == "YouTube without the pull" })
+        assertTrue(items.single { it.matches("disable youtube shorts") }.screen.admin)
         assertTrue(items.single { it.matches("AUTHENTICATOR") }.screen.admin)
         assertTrue(items.single { it.matches("daily limit") }.hint.contains("time group"))
         assertTrue(items.none { it.matches("safe browsing") || it.matches("tab previews") })

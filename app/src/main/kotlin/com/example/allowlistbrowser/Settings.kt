@@ -59,7 +59,7 @@ data class Settings(
     /** Entries with known insertion order, newest first. Older files have no mixed order. */
     val recentAllowed: List<String> = emptyList(),
     val recentBlocked: List<String> = emptyList(),
-    val youtubeFocus: Boolean = false,
+    val youtubeFocus: Boolean = YouTubeFocus.DEFAULT,
     /** One-time blocks are independent of weekly blocks, including ones for the same address. */
     val blockUntil: Map<Pages.Page, Instant> = emptyMap(),
     val siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
@@ -424,7 +424,8 @@ data class Settings(
         for ((owner, hosts) in liveExtras()) for (e in hosts) append("with ").append(owner).append(' ').append(show(e)).append('\n')
         if (captcha.isNotEmpty()) append("captcha ").append(Captcha.values().filter { it in captcha }.joinToString(" ") { it.key }).append('\n')
         append("load-pictures ").append(loadPictures).append('\n')
-        if (youtubeFocus) append("youtube-focus true\n")
+        // Save both choices. Older files omitted the setting when it was off.
+        append("youtube-focus ").append(youtubeFocus).append('\n')
         append("user-may-block ").append(userMayBlock).append('\n')
         for (e in blockedSites) append("block-site ").append(show(e)).append('\n')
         for (p in blockedPages) append("block-page ").append(p.url).append('\n')
@@ -485,7 +486,7 @@ data class Settings(
             val extras = linkedMapOf<String, MutableList<Allowlist.Entry>>()
             val captcha = mutableSetOf<Captcha>()
             var loadPictures = true                  // files from before 0.8 don't have it
-            var youtubeFocus = false
+            var youtubeFocus = YouTubeFocus.DEFAULT
             val windows = linkedMapOf<String, MutableList<TimeWindow>>()
             val hours = linkedMapOf<String, String>()
             val limits = linkedMapOf<String, DailyLimit>()
