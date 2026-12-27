@@ -7,6 +7,9 @@
     <!-- Music keeps playing with the screen locked or another app open, with media controls (MediaService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <queries>
+        <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
+    </queries>
 
     <!-- allowBackup=false: the list and PIN can't be swapped out via backup/restore.
          usesCleartextTraffic=false: https only, plain http pages won't load. -->
@@ -51,6 +54,17 @@
             android:supportsPictureInPicture="true"
             android:resizeableActivity="true"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+        <!-- Android 12+ may decline in-place PiP during a task switch. A separate translucent
+             task lets the chosen app stay in front while the same player moves into PiP. -->
+        <activity
+            android:name=".AppSwitchVideoActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:taskAffinity="${applicationId}.video.switch"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|keyboard|navigation|touchscreen|uiMode|density|fontScale|locale|layoutDirection|colorMode|mcc|mnc"
+            android:supportsPictureInPicture="true"
+            android:resizeableActivity="true"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
         <!-- A web link opens the existing browser. The launcher instead resumes its task,
              including any ordinary Settings screen or licence reader above the browser. -->
         <activity

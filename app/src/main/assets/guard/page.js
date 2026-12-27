@@ -1,20 +1,66 @@
 // Built into the Allowlist Browser. Runs in each page's top frame, in the extension's own
 // isolated world: the page can't see it or call it. It reads the page only when the app asks
-// (Reader view; Find across tabs with "Pattern") and answers the app alone. It makes no
+// (Reader view, tab management and Find across tabs) and answers the app alone. It makes no
 // requests and changes nothing on the page.
 'use strict';
 
 let port = null;
+let connectedPage = true;
+let reconnectTimer = null;
+let failures = 0;
+
+// A preview reply carries the decision and page identity. Never send a form value.
+let edited = false;
+for (const name of ['beforeinput', 'input', 'change', 'submit']) {
+  document.addEventListener(name, () => { edited = true; }, true);
+}
+
+function visible(el) {
+  return el.getClientRects().length && getComputedStyle(el).visibility === 'visible';
+}
+
+function signInOrPayment() {
+  return /(?:^|\/)(?:sign[-_]?in|log[-_]?in|checkout|payment|password|authenticate)(?:[./]|$)/i.test(location.pathname);
+}
+
+function previewAllowed() {
+  if (edited || !document.body || signInOrPayment()) return false;
+  const active = document.activeElement;
+  if (active && (active.isContentEditable || active.matches('input, textarea, select, iframe'))) return false;
+  for (const el of document.querySelectorAll('input, textarea, [contenteditable], [role="textbox"], iframe')) {
+    if (!visible(el)) continue;
+    // A subscription form below an article isn't part of the opening picture.
+    const rect = el.getBoundingClientRect();
+    if (rect.bottom <= 0 || rect.top >= innerHeight || rect.right <= 0 || rect.left >= innerWidth) continue;
+    if (el.isContentEditable || el.matches('textarea, [role="textbox"], iframe')) return false;
+    if (el.tagName !== 'INPUT') continue;
+    if (['hidden', 'submit', 'reset', 'button', 'image', 'checkbox', 'radio', 'range', 'color'].includes(el.type)) continue;
+    if (['password', 'email', 'tel', 'file'].includes(el.type) ||
+        /username|password|one-time-code|cc-|transaction-/i.test(el.autocomplete || '') || el.value) return false;
+  }
+  return true;
+}
+
+function retryConnection() {
+  if (!connectedPage || failures >= 5) return;
+  reconnectTimer = setTimeout(connect, 100 * (2 ** failures++));
+}
 
 function connect() {
-  if (port) return;
+  if (port || !connectedPage) return;
   try {
     port = browser.runtime.connectNative('page');
   } catch (e) {
     port = null;
+    retryConnection();
     return;
   }
-  port.onDisconnect.addListener(() => { port = null; });
+  const connected = port;
+  port.onDisconnect.addListener(() => {
+    if (port !== connected) return;
+    port = null;
+    retryConnection();
+  });
   port.onMessage.addListener(answer);
 }
 
@@ -22,8 +68,18 @@ function answer(m) {
   if (!m || typeof m.id !== 'number') return;
   let reply;
   try {
-    if (m.ask === 'reader') reply = Object.assign({ id: m.id, url: location.href }, reader());
+    if (m.ask === 'reader' || m.ask === 'automaticReader') {
+      reply = Object.assign({ id: m.id, url: location.href }, reader(m.ask === 'automaticReader'));
+    }
+    else if (m.ask === 'preview') reply = { id: m.id, url: location.href, allowed: previewAllowed() };
+    // Prefer keeping an edited page in memory. Never return the fields or their contents.
+    else if (m.ask === 'edited') reply = { id: m.id, edited };
     else if (m.ask === 'text') reply = { id: m.id, url: location.href, text: plainText() };
+    else if (m.ask === 'linkTitle' && typeof m.link === 'string') {
+      const link = [...document.links].find(a => a.href === m.link);
+      const title = link && (link.title || link.getAttribute('aria-label') || link.textContent);
+      reply = { id: m.id, title: (title || '').trim().slice(0, 1024) };
+    }
     else return;
   } catch (e) {
     reply = { id: m.id, url: location.href, error: String(e) };
@@ -32,8 +88,14 @@ function answer(m) {
 }
 
 // A page kept for Back is frozen with its port closed; connect again when it shows.
-window.addEventListener('pagehide', () => { if (port) { port.disconnect(); port = null; } });
-window.addEventListener('pageshow', e => { if (e.persisted) connect(); });
+window.addEventListener('pagehide', () => {
+  connectedPage = false;
+  clearTimeout(reconnectTimer);
+  if (port) { port.disconnect(); port = null; }
+});
+window.addEventListener('pageshow', e => {
+  if (e.persisted) { connectedPage = true; failures = 0; connect(); }
+});
 connect();
 
 // ---- reading the page --------------------------------------------------------------------
@@ -300,10 +362,17 @@ function readingText(root) {
 
 // The article: from the whole page, step into the part that holds most of the reading text
 // (four fifths or more), stopping at an <article> or <main>.
-function articleRoot() {
+function articleRoot(automatic) {
   const body = document.body;
   if (!body) return null;
   const amount = readingText(body);
+  // Avoid opening over menus and link collections with little prose.
+  if (automatic && (amount.get(body) || 0) < 100) {
+    // A single short verse can still be the entire article.
+    const passage = [...body.querySelectorAll('article, main p, [role="main"] p')]
+      .find(el => (amount.get(el) || 0) >= 32);
+    if (!passage) return null;
+  }
   let root = body;
   for (;;) {
     if (root !== body && root.matches('article, main, [role="main"]')) break;
@@ -318,9 +387,21 @@ function articleRoot() {
   return root;
 }
 
-function reader() {
-  const root = articleRoot();
-  if (!root) return { blocks: [], base: 16 };
+function reader(automatic = false) {
+  if (automatic && document.body) {
+    // A form or video is an explicit refusal. An empty article may still be rendering.
+    const active = document.activeElement;
+    if (edited || signInOrPayment() || (active && (active.isContentEditable || active.matches('input, textarea, select'))))
+      return { blocks: [], base: 16 };
+    for (const el of document.body.querySelectorAll('video, input[type="password"], input[type="email"], ' +
+        'input[autocomplete~="username"], input[autocomplete~="one-time-code"], input[autocomplete*="cc-"]')) {
+      if (el.type === 'email' && el.closest('aside, footer, [role="complementary"]') &&
+          !el.closest('dialog, [role="dialog"]') && document.querySelector('article, main, [role="main"]')) continue;
+      if (visible(el)) return { blocks: [], base: 16 };
+    }
+  }
+  const root = articleRoot(automatic);
+  if (!root) return { blocks: [], base: 16, pending: automatic };
   let r = new Reading(true);
   r.walk(root, 0);
   r.finish();
@@ -337,7 +418,7 @@ function reader() {
   }
   let base = 16, most = 0;
   for (const [px, n] of weight) if (n > most) { base = px; most = n; }
-  return { blocks: r.blocks, base, at: r.at, full: r.full };
+  return { blocks: r.blocks, base, at: r.at, full: r.full, pending: automatic && !r.blocks.length };
 }
 
 // The whole page's visible text, blocks on their own lines, with a space wherever the page

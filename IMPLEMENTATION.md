@@ -4,6 +4,112 @@ The choices this version makes. The purpose, values and requirements are in
 [CONCEPT.md](CONCEPT.md); anything here can be done differently without changing what the
 Allowlist Browser is.
 
+## Build checks for YouTube
+
+Every Android build runs `:app:checkYouTubeFocus` through `preBuild`, even when the APK
+is already up to date. Install Node.js (tested with Node 24) and Chromium or Chrome.
+Use `CHROME_BIN` for a different executable location. No npm packages are needed.
+
+The test runs the opt-in script with simulated navigation, then checks rendered desktop
+and mobile fixtures in a temporary headless profile. An online build also opens a public
+mobile watch page and a search for cooking while signed out. It compares visible controls,
+recommendations, comments and Shorts before and after applying the packaged CSS.
+The Shorts fixture checks the playback timer, taps, gestures, captions, Android messages
+and returning to a channel. The live test checks that the mobile player and swipe layer
+stay visible when the buttons disappear.
+Detected regressions fail the build. Inconclusive live checks print a warning.
+`./gradlew --offline` skips the public pages. Use
+`REQUIRE_LIVE_YOUTUBE=1 ./gradlew :app:checkYouTubeFocus` to require a live result.
+These checks cannot cover every signed-in layout, region or YouTube experiment.
+
+## Scrolling and gesture navigation
+
+Keep GeckoView at the height of the available window throughout a scroll. Moving the
+top bar by changing layout margins used to show a strip of the window background at
+the bottom until Gecko painted a larger frame. `BrowserScroll` now moves the bar and
+uses Gecko’s dynamic toolbar clipping to tell the page how much is visible. Only the
+top bar also moves the page. The full-screen video handoff clears the toolbar height.
+
+On Android 10 and later, web content can draw under the gesture line. The address
+bar, tab list, new-tab page and notices keep their bottom padding. Keyboard, cutout
+and navigation button insets still reserve space for the whole browser.
+
+## Settings and request handling
+
+The settings catalog uses static control names. Results open the normal screen, including
+the usual PIN prompt. Request titles and reasons are optional, single-line, untrusted
+metadata in `detail` records. They cannot grant access. A read-only Admin visit checks
+the requested scope and blocks on every navigation, including redirects. Android fetches
+the document separately over HTTPS. The view rebuilds links locally and never creates
+a Gecko tab, adds a host or relaxes the connection rules. `Request.visitProblem` checks
+the initial address and each destination independently of general access hours. The
+review shows the affected host and pause deadline or the reason a preview failed.
+
+Optional site approvals use RFC 6238 with a random 160-bit key, SHA-1, six digits and a
+30-second period. The partner enters a manual Base32 key. The app verifies a code and
+imports the key into Android Keystore. The pairing code is consumed. A code reserves
+one pending host for that interval, and the interval is consumed before the list edit.
+PIN and code retry delays are separate. No authenticator key or retry state is exported.
+A standard time code carries no address, so the partner must verify the host separately.
+
+`AdminReview` stores aggregate elapsed time by group, a running daily peak and the
+latest 200 agreement changes. Groups without caps are included. A full unlock snapshots
+the previous period and starts a new one. No browsing events, request notes or codes
+are included. The active daily limits continue across unlocks. Both period files use
+structured totals and change records. `ReviewPage` groups changes by date and uses a
+table or stacked rows for time. Admin sees current overlaps above the frozen period,
+including scheduled blocks and future pause deadlines. Temporary page conflicts
+leave only a host in the change log.
+
+## Tabs and Reader
+
+The desktop switch in `BrowserMenu` updates both user agent and viewport on the
+current Gecko session, then reloads it through the normal access checks. The
+`desktop` preference initializes new tabs. The selected-tab file has an optional
+final line of desktop flags in saved tab order, independent of preview IDs.
+Restoration uses the original indices before filtering blocked tabs. The same URL
+can be open in both modes. Temporary tabs never enter these files.
+
+`Ui.newTabButton` supplies the same artwork and tap feedback in Tabs and the page menu.
+`TabRow` draws the selection mark and separators inside each row. Reordering still counts
+one child per tab. Address-bar swipes and the list use the existing stored order. A hold
+preview uses the shortened address only for regular tabs with an allowed URL.
+
+`TabPreviewFeature` copies a regular tab's opening web surface after content paint and
+before the user touches the page. It retries blank surfaces briefly. The top-frame
+script checks for sensitive forms and edits before and after the copy. Its preview
+reply carries only a decision, address and request ID. The current document, address
+and access rules are checked again before using the pixels. Temporary tabs are excluded.
+
+`SavedPreviews` keeps encrypted thumbnails by default when regular tabs and site data
+survive restarts. One worker serializes JPEG compression, Android Keystore access and
+file operations. `PreviewFiles` uses AES-256-GCM with a fresh provider-generated IV and
+authenticates the opaque tab ID, exact address and capture time. Files live in the app's
+no-backup directory. A failed key or decode operation leaves the tab usable. The first
+line of `selected-tab.txt` still holds the selection. Further lines carry IDs in tab order.
+After each save, only the 20 newest captures remain. Removing an old picture also evicts
+its memory copy. Startup removes orphans and expired pictures. A hold can show a saved
+preview for an allowed address before loading the page. Reopening a tab preserves the original
+timestamp. Reads reject pictures seven days old or dated in the future.
+
+The eight-image memory cache clears on screen off or after 15 minutes away. A hold can
+load one eligible picture from disk again after unlock. Disabling saving, clearing
+history or clearing site data invalidates queued captures and clears both caches.
+
+For automatic Reader, `documentReady` waits for both a successful first load and its
+committed address. `PagePorts.afterLoad` retries briefly while the script connects or
+reading text appears. A form or video refusal ends the retries. Navigation, touching
+the page or switching away prevents a late reply from opening over another document.
+
+`ReaderSpeechBar` adds a command to Reader’s native selection menu. It highlights an
+absolute range in the existing styled text without moving the Copy selection. The Android
+[speech progress callback](https://developer.android.com/reference/android/speech/tts/UtteranceProgressListener#onRangeStart(java.lang.String,int,int,int))
+reports offsets within one utterance when the engine supplies timing. Until then,
+`ReadAloud` uses sentence or short passage boundaries for highlighting and resuming.
+Callbacks from an old utterance are ignored after a restart, pause or speed change.
+Opening the phone’s speech settings releases the voice and keeps Reader paused in memory.
+Returning rechecks the page before the user can resume. Only the speed is saved for speech.
+
 ## Platform
 
 - **Android 8.0 and later**, aimed at GrapheneOS phones without another browser. Kotlin, no
@@ -43,8 +149,11 @@ page's top frame). It never decides what loads. When the page has loaded it open
 for that tab only (`PagePorts.kt`, permission `nativeMessagingFromContent`), and reads the page only
 when the app asks: for Reader view (the article's blocks and runs, each with its size and style) or
 for Find across tabs with Pattern (the page's visible text). It makes no requests, and the page
-can't see or call it. Where it can't run (a page that hasn't finished loading), Reader falls back
-to the engine's plain-text extraction.
+can't see or call it. Manual Reader can fall back to the engine's plain-text extraction.
+The optional automatic Reader asks once for the first page of a new tab, waiting for a
+background tab to be selected. It requires a matching session, document, address and
+readable content before opening. The page script skips forms with visible sign-in fields,
+videos, active editors and pages with little text. A failed extraction leaves the page alone.
 
 **Theme** follows the system by default. `BrowserTheme` combines the saved mode with
 the phone’s night setting and the separate `pure-black` switch. A new installation or an
@@ -91,17 +200,60 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   general-access group in Browser mode clears the manual pause. A pause or resume made there is
   picked up when the browser returns to the foreground (`MainActivity.takeListChanges`), which
   restarts the engine with the new restriction. Order for newly added domains and pages is recorded separately from visit counts.
+- **Block list** shows the actions returned by `Settings.blockListActions`. Both respect
+  the PIN policy. Pause offers the current site, host or page plus eligible time groups.
+  The allowlist menu can pause an accessible entry without a tab. Block also accepts a typed address. While Admin is locked
+  saved block names start folded. Showing them is local to that visit. Active pauses
+  stay visible. The short verse below the list uses the existing CSB attribution.
+  **This site** uses `WholeSite.of` and includes subdomains. **This host**
+  keeps the exact hostname, including `www`. Only the host shortcut appears if the wider
+  site is ambiguous. **Enter an address** accepts individual page and item rules.
+  The Settings intent carries a normalized host separately from the sanitized page used
+  to find its schedule. Both durations recheck `userMayBlock` or the Admin session on
+  confirmation. Overlapping allow rules stay saved behind a separate override prompt.
+  `Policy.pauseEnd` finds the current page’s next closed-to-open transition and offers
+  local midnight for continuously available listed addresses. Confirmation saves an
+  absolute deadline independent of later schedule edits. Block instead replaces the
+  matching pause with a lasting block while preserving allow rules and assignments.
+  The `block-site-until` record stores the deadline and a host or wildcard site.
+  `block-until` uses the sanitized page target. `block-item-until` keeps an explicitly
+  allowed item selector when a page shortcut would otherwise remove it.
+  Temporary rules coexist with weekly ones. The
+  request guard and engine proxy check host deadlines before allowing general access.
+  Expired blocks drop out on read and are pruned on the next save.
 - **List file:** Markdown with fenced `allowlist` blocks (`ListFile`), so it can be read and edited.
   Backup on either list screen exports and imports it. Importing reads the picked file at once and needs the
   PIN; if Android rebuilt Settings behind the file picker (which locks it), the file is held and
-  the PIN asked for, never dropped. The note says whether the list was saved.
+  the PIN asked for, never dropped. Adding selected entries is the default. Replacing the
+  lists and rules requires a separate confirmation. List files may be up to 1 MB.
 - **Bookmarks in the list file (0.9.16):** a fenced `bookmarks` block, one per line (the address with
   spaces as `%20`, a space, the name). Backup's **Include bookmarks (N)** box, shown when there are
   bookmarks, is ticked by default and remembered (`backup-bookmarks` preference). On import, a copy
-  with bookmarks adds **Also add its N bookmarks** (ticked) under the list choice; they're merged by
+  with bookmarks adds **Also add its N bookmarks** (ticked for Replace) under the list choice. They merge by
   address (`Bookmark.merge`), so none here are removed or duplicated. The browser rereads
   `bookmarks.txt` on resume, so its next bookmark change can't overwrite the imported ones. Earlier
   versions skip the block, since they only open blocks fenced `allowlist`.
+- **Daily time limits.** The PIN-protected Time groups editor saves the group name, minutes
+  per day, warning minutes and a stable UUID in a tab-separated `group-limit` or `group-limit-off`
+  record. The old `daily-limit` entry format migrates to a separate group or reuses a solo
+  schedule. It keeps the previous hours and consumption without extending the limit to other
+  entries or general access. A zero warning is silent.
+  `DailyLimits` charges elapsed time once per matching group across visible pages and playing
+  media, including picture-in-picture. Off-list pages consume the general-access group's
+  minutes. Listed members still count during a general access pause. At the cutoff, `Policy` closes that
+  route to general access while preserving unrelated listed pages and their helper hosts.
+  An overlapping site and page can belong to different groups. Both restrictions apply.
+  `daily-time.txt` stores the local date, group IDs, totals and warning thresholds.
+  The browser saves when leaving a group, at warnings and cutoff, and every 15 seconds during
+  use. Elapsed time starts fresh after a process restart, with saved totals retained. The
+  guard checks the current limits on each request. At cutoff the same session teardown as
+  weekly hours stops media. The next opening accounts for both local midnight and weekly rules.
+- **Group pauses.** A `group-pause` record holds a deadline in epoch milliseconds or
+  `admin` for explicit resumption, followed by a tab and the group name. Pauses are
+  attached to the group through edits and renames. `grantsAccess` checks the pause
+  for both listed members and general access. Timed blocks use the unmodified weekly
+  hours. The proxy uses the same distinction. Expired pauses drop out on reading or
+  saving a list. The start and end of a manual pause leave the daily limit ID intact.
 - **Weekly schedules:** `TimeWindow` provides the same weekday and minute ranges to the Kotlin
   policy and the host-level proxy script. The engine guard checks each
   request against the current time when entries have assigned hours. Living tabs are checked at
@@ -114,7 +266,7 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   when daylight-saving time skips or repeats an hour. The "next opening" hint follows the phone's
   time zone: a boundary in a skipped hour moves to the first minute after the jump, and in a
   repeated hour the first one counts.
-- **Pause and resume (0.9.57):** anyone can pause general access from Settings & More, in one of
+- **Pause and resume (0.9.57):** anyone can pause general access from Settings, in one of
   three ways (`GeneralAccessPause`): **until the next opening** (offered while general access is
   open; general access returns at the group's next scheduled opening, `UntilOpening`), **until PIN
   entry** (the next correct PIN entry resumes the schedule, `UntilPin`), or, when Admin › Browser
@@ -123,7 +275,8 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   without the PIN. The proxy script honours a timed pause by itself (`GeckoConfig.pac` opens the
   group's hours only after the pause's end), so it ends on time without a restart. Stored as text;
   0.9.56's true/false still reads, and anything unreadable counts as a PIN pause (fails closed).
-  Choices that need the PIN to undo are confirmed first.
+  The first pause dialog lists these choices. Only the next-opening choice leads to a second
+  confirmation, which repeats the opening time and rechecks the schedule before saving.
 - **Downloads:** on unless turned off (`Store.webDownloadsEnabled`; an unreadable file counts as
   off), and only from addresses that open because they're on the list (`Policy.allowsDownload`:
   listed, and not blocked or outside their own hours), never from those that open only through
@@ -138,8 +291,10 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   `LoadBar.REQUESTED` (15%), and the bar shows its address, before the engine's first report.
   Progress only moves forward within a load; at the end the bar fills, then fades. A requested
   load that turns out to be a file or a move within the same page (no `onPageStart`) clears it.
-  A tab opened with an address never shows the new-tab page; until its first paint it shows the
-  page colour (`GeckoView.coverUntilFirstPaint`), not the previous tab's last frame.
+  A tab opened with an address shows the theme background until its first paint
+  (`GeckoView.coverUntilFirstPaint`). Choosing a loaded tab from Tabs skips `load`, so `select`
+  applies the same cover before reattaching the session. This keeps the shared surface's last
+  frame hidden when a preview or the tab list disappears. Address-bar swipes skip this extra cover.
 - **One item by its address:** a page entry is a host and a path (that page and those under it,
   whatever follows "?"), or a host, a path and a query (`Pages.Page.query`) for one item a site
   picks out after "?", such as one video at `youtube.com/watch?v=…`: the same path, and each of the
@@ -149,10 +304,17 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   on YouTube's watch page only `v` is kept. A typed block (`Page.parseForBlock`) keeps a query only
   where it's known to name the item, so a link's extra parts can't narrow a block; a blocked item
   matches an address that carries its values or can't be read.
-- **Saved tabs:** `saveTabs` keeps each regular tab's page, or the address it's loading (every
-  reopened tab is, at startup), or one its site's hours closed (`Policy.nextOpening`). Startup
-  reopens those that open now and, as tabs saying when they open, those closed for the time being.
-- **Tab recovery.** When a tab loses its renderer, the browser opens a replacement session.
+- **Saved tabs.** The limit is 100, including temporary tabs. `saveTabs` keeps regular
+  addresses, including first loads awaiting a response and pages closed until later.
+  Startup restores the list, selection and preview IDs. Only the selected page loads.
+  A link opening the browser takes priority. A closed schedule shows its notice.
+- **Loaded pages.** `LoadedTabs` tracks use independently of row order. Blank tabs and
+  restored addresses need no Gecko session. After 12 loaded pages, or three on a low-memory
+  signal, the oldest eligible session closes. The current tab, playing media, the media
+  controls' owner and PiP are protected. A page still loading or reporting edits gets
+  preference. The edit check returns a request ID and a Boolean. Unloading drops the
+  document, its form state and navigation history. Selecting the tab checks access again.
+- **Tab recovery.** When a tab loses its renderer, the browser waits until it is visible to replace the session.
   `TabRecovery` allows one automatic reload per tab per minute, starting when the page becomes
   visible. Another failure in that minute shows **Try again**. The browser leaves the failed
   address out of startup restore. A manual retry checks the current list, blocks and hours.
@@ -239,7 +401,9 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 - **No home page:** with no tabs open, the browser starts on a new tab.
 - **Verses:** `assets/verses/verses.md` holds the CSB and LSB passages (one combined file, each
   translation under half of it) with each publisher's full notice. They take turns on the new-tab
-  page. LSB verses link to their passage on read.lsbible.org; every verse links to Blue Letter
+  page. The folded card shows one line. The expanded card scrolls through the entire passage
+  and its links. The reference row and up to three wrapped lines set the initial height,
+  capped at half the available space. LSB verses link to their passage on read.lsbible.org. Every verse links to Blue Letter
   Bible. Links open inside this browser, never through another app.
 - **Reader (0.9.18):** the page script picks the article (from the whole page it steps into the
   part holding four fifths or more of the reading text, stopping at `<article>` or `<main>`, and
@@ -254,7 +418,9 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   (Psalm 23), read.lsbible.org (Luke 2:8–12) and read.csbible.com (Genesis 1).
 - **Find across tabs (0.9.58).** `TabFields` matches the title and full address on the
   search worker using the same case, word and pattern choices. Only selected, eligible
-  regular tabs participate. The results have one row per tab. A page match opens Find
+  regular tabs participate. Unloaded tabs can match by title or address without making
+  a network request. Only loaded documents participate in page text searches.
+  The results have one row per tab. A page match opens Find
   in page. A match confined to the title or address selects the tab directly.
 - **Find options (0.9.18):** Find in page and Find across tabs have small see-through buttons laid
   over the end of the field: **Aa** (match case) and **Word** (whole words), and in Find across
@@ -265,7 +431,19 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   with 3 seconds a page, because Android's own regular expressions can run for minutes on some
   patterns and can't be stopped. Back-references and look-around aren't supported and say so.
   Opening a pattern's result starts Find in page at its first match, case as found.
-- **Settings layout (0.9.19):** below Settings & More, the way back ("‹ Settings & More", or ‹ Admin,
+- **Browser menu.** `BrowserMenu` measures the actual button labels and arranges groups
+  starting at the address bar. At large text sizes paired actions can stack, and the
+  page tools can wrap into two rows. The popup scrolls if height is limited. `MenuPage`
+  checks the active tab, session, document, address and policy before each page command.
+  The PDF operation rechecks eligibility when printing or saving. `SettingsActivity`
+  accepts History and Downloads as public entry screens. The Settings search opens
+  them with its normal return path and keeps its query and list position.
+- **Settings layout.** Browser opens a directory of seven `BrowserPage` destinations.
+  Only the selected page builds its controls. Each Browser search result carries its
+  own destination so that Back returns to the prior query in one step. An ordinary
+  visit returns to the previous position in the directory. Allowlist and Block list
+  are separate, with shared list tools and the same grouped rows as Settings.
+  Below Settings, the way back ("‹ Settings", or ‹ Admin,
   ‹ Allowlist) sits on its own shelf above the scrolling page, with a line under it once the page
   scrolls. About and licences renders `about.txt` paragraphs, with `## ` lines as headings, and
   fills `{now}` with the privacy settings as they are ("On this phone now: …"); the full policy
@@ -285,8 +463,8 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   History shows only what opens now: during
   general access that includes sites visited then; with Allowlist only, just the list's (0.9.51;
   before, only the list's sites, even during general access). Clear history deletes
-  it. **Show first** (`StartFirst`, the `start-first` preference) puts Bookmarks, Sites you chose or
-  Frequent at the top; the others follow in that order.
+  it. **Show first** (`StartFirst`, the `start-first` preference) defaults to Frequent, followed by
+  Bookmarks and Sites you chose. An explicit selection always takes priority.
 - **The new-tab page's rows (0.9.53):** holding a bookmark, a site or a Frequent item opens
   `addressMenu`, the link menu's own (Open in new tab, behind the shown one; Open in temporary tab
   when that's on; Copy link; Copy clean link), with Rename and Remove bookmark for a bookmark and
@@ -337,7 +515,7 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   they're never pictured. A redraw of the list mid-gesture (a tab behind renaming itself) keeps the
   gesture and the tab shown instead of cancelling it.
 - **Previews kept over the app's own screens (0.9.56):** `onStop` cleared the preview pictures, so
-  opening History or Settings & More (`SettingsActivity`, over the browser) cleared them as leaving
+  opening History or Settings (`SettingsActivity`, over the browser) cleared them as leaving
   the app did. They're now cleared in `onTrimMemory` at `TRIM_MEMORY_UI_HIDDEN`, which Android sends
   only when none of the app's screens shows: Home, another app, the screen off. `onStop` still
   closes Reader, Find across tabs, a download's Save question (refusing it) and Recently closed,
@@ -383,12 +561,22 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   blue, black in Pure Black. A background brings its insets as padding, so each draw sets the
   letters' padding again.
 - **Pure Black outlines (0.9.53):** the address and find fields, black like the bar, get a 1 dp
-  `Ui.LINE` outline; Settings' list actions (Ask for a site, Block an address) are black with a
-  blue edge instead of the Dark theme's navy fill.
+  `Ui.LINE` outline. Grouped settings rows also use that outline around a black interior.
 - **History without page loads (0.9.37):** YouTube moves to the next video or Short by changing the
   address with no page load, so `onPageStop` never came and history missed it. `onLocationChange`
   now records when no load is under way, and `onTitleChange` updates the entry when the page
   renames itself afterwards. Every such address change was already checked against the list.
+- **Shorts controls.** The top-level YouTube script `shorts-controls.js` marks a playing
+  Short after 2½ seconds without interaction. Its stylesheet leaves the gesture layer and
+  captions in place. The current Gecko session can ask `BrowserScroll` to hide its bar on
+  a Shorts address. The normal dynamic toolbar handles both positions. Pause, a tap or
+  navigation restores the controls without entering Android video fullscreen.
+- **Returning to Shorts from a creator.** Mobile YouTube sometimes restores only one item from a
+  longer feed. When the creator is tapped, `shorts.js` remembers the adjacent IDs from YouTube's
+  thumbnails in the document's memory. On Back to the same Short, a vertical swipe on the player
+  can open the requested neighbor if the feed still has just one item. This replaces the current
+  address in the same tab, under the normal page checks. YouTube builds a fresh feed there, so
+  blocking autoplay can leave the video waiting for a tap. A working feed handles its own swipes.
 - **History and temporary site data (0.9.47):** **Save browsing history** alone decides History,
   Frequent and whether Recently closed is kept across restarts (`historySaved`). **Use temporary
   site data** (`private`) only makes regular tabs' sessions private (`usePrivateMode`), so cookies and
@@ -438,17 +626,18 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 - **Where a full-screen video sits (0.9.48):** on an upright screen (the phone kept upright,
   auto-rotate off), a video that isn't zoomed to fill or in the small window is placed by the
   browser: `fill.js` marks it `data-allowlist-place` ("centre", or "top" for a wide one when
-  Settings › Browser › Video › Wide videos at the top in full screen, `video-top`, is on, sent with
+  Settings › Browser › Music and video › Wide videos at the top in full screen, `video-top`, is on, sent with
   the fill message), and `fill.css`, under `@media (orientation: portrait)`, pins it to the screen,
   whole (`object-fit: contain`), at that position, with the elements it sits in unable to hold it
   (`data-allowlist-place-path`). YouTube, entering full screen this way, left the video where its
-  smaller player had put it, at the top. Turned sideways, nothing changes. The player's own controls
-  stay where the player puts them, as with zoom to fill.
+  smaller player had put it, at the top. The video box has an opaque black background so YouTube's
+  ambient lighting cannot show through the space around the picture, even after a seek. Turned
+  sideways, nothing changes. The player's own controls stay where the player puts them.
 - **Long-press a link (0.9.37):** `ContentDelegate.onContextMenu` with an http(s) `linkUri` shows the
   address, **Open in new tab** (behind the current one, in a temporary tab's own session when
   pressed there), **Open in temporary tab** when that option is on, and **Copy link**. Nothing
   shows for other elements, so text selection is unchanged.
-- **Video quality (0.9.37):** Settings › Browser › Video quality (`VideoQuality`, the
+- **Video quality (0.9.37):** Settings › Browser › Music and video › Video quality (`VideoQuality`, the
   `video-quality` preference: 240p to 1080p or no limit, 360p by default). The guard's `quality.js`
   runs at document start in every frame, connects for the choice, and answers players' size
   questions: `MediaSource.isTypeSupported` with a width and height, and
@@ -466,15 +655,26 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   send those afterwards and would take the controls back paused. Every start of the service
   (`startForegroundService`) is answered with `startForeground`, paused or not, and with no player
   left it stops only after that: otherwise Android ends the app 10 seconds later.
-- **Playback buttons** in Settings › Browser › Music apply to the lock screen, notification,
+- **Playback buttons** in Settings › Browser › Music and video apply to the lock screen, notification,
   headphones and picture-in-picture window. Back defaults to 15 seconds. Forward uses Next if
   the site offers it to the media session, otherwise 30 seconds. Each button can prefer the
-  corresponding track action or always jump by time. Changing either preference updates the active
+  corresponding track action or always jump by 15 or 30 seconds. Changing either preference updates the active
   player immediately. Each tab keeps its own track actions and playback position in memory.
   For a finite timeline, `MediaControls` uses the last reported position, elapsed playing time
   and playback rate to calculate a bounded target for GeckoView’s `seekTo`. Without a usable
   timeline, only the available track actions are offered. If a paused seek causes an immediate
   restart, the browser pauses the player again unless the listener requested playback.
+  `VideoFill` sends the same choices to YouTube full screen. `youtube-player.js` retains the
+  site's working track buttons when selected and substitutes jumps on finite timelines.
+  For an upright screen and a wide, uncropped picture it measures the caption windows and
+  places them below the video if they fit. The mobile progress bar follows when space allows.
+  Leaving full screen or entering picture-in-picture removes the custom controls and offsets.
+- **YouTube caption size** lives in the browser’s local preferences (`youtube-caption-size`).
+  `YouTubeCaptions` sends the chosen size in CSS pixels to each YouTube document and
+  forwards changes until that document disconnects. `youtube-captions.css` overrides the
+  player’s inline font, line height and cached width, including on new cues after PiP.
+  The player still supplies the text, timing, colours and language. The rendering check
+  in `youtube-focus.test.cjs` covers replacement cues and four lines even on offline builds.
 - **Full-screen video in a window of its own:** `ContentDelegate.onFullScreen` lends the page's
   session to `VideoActivity` (`FullScreenVideo` holds it while lent), opened over `MainActivity`
   in the same task without an animation. Only that activity supports picture-in-picture, and when
@@ -508,8 +708,20 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   is stopped (the screen off) the page is made inactive (`pageOffScreen`), as any page off screen
   is, whatever Settings › Music says, and nothing keeps it running until the window starts again.
   Its sound goes on unless the site pauses itself then, as YouTube does for viewers without
-  Premium; the browser doesn't hide the screen being off to prevent that. Android 12 on enters the window by itself
-  (`setAutoEnterEnabled`), earlier versions from `onUserLeaveHint`. Before the window shrinks, the
+  Premium; the browser doesn't hide the screen being off to prevent that.
+- **Entering picture-in-picture.** Android 12 and later normally handle Home automatically
+  (`setAutoEnterEnabled`). A sideways switch or choosing an app from Recents can instead send
+  `onUserLeaveHint` and decline in-place PiP. In that case the video window follows the
+  [AndroidX app-switch approach](https://developer.android.com/jetpack/androidx/releases/core#core-pip).
+  It starts a private, translucent `AppSwitchVideoActivity` behind the chosen app. Only after
+  Android accepts PiP does that window take the same Gecko session at its held size. Android
+  can report PiP before the layout shrinks. The window stays transparent until both events
+  have happened, so neither the background nor Gecko's video surface flashes full screen over
+  the chosen app. Expanding PiP restores visibility even if the first small layout was skipped. A one-use
+  request ties the handoff to the outgoing player. A pause, return, stop or native PiP entry
+  cancels it. No Play command is sent. Android 8–11 keep the in-place request on the leave hint.
+  Screen lock, focus loss and simply looking through Recents never trigger the fallback.
+  Before the window shrinks, the
   GeckoView's `SurfaceView` is held at its full-screen size (`setFixedSize`), so Android scales the
   picture and the page never sees its window get small: YouTube leaves full screen and pauses when
   it does. The ✕ pauses the video and leaves full screen. Expanding lets the surface follow the layout again, but only once the GeckoView is laid out at nearly its held size
@@ -580,10 +792,10 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 |---|---|
 | `app/src/main/kotlin/com/example/allowlistbrowser/` | The app. The rule-deciding parts are plain Kotlin and unit-tested: `Allowlist`, `Pages`, `Policy`, `Settings`, `Pin`, `Waiting`, `ListFile`, `Requests`, `Verses`, `AddressText`; so are `FindPattern`, `ReaderText` and `Usage`/`StartOrder`. |
 | `CleanLink.kt`, `PageSelection.kt` | Copy clean link, and the menu over text selected on a page. |
-| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), Reader and Find across tabs (`page.js`), pure black backgrounds (`oled.js`, `oled.css`), cookie notices (`consent.js`, `consent.css`), zoom to fill (`fill.js`, `fill.css`) and video quality limits (`quality.js`). |
+| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), Reader and Find across tabs (`page.js`), pure black backgrounds (`oled.js`, `oled.css`), cookie notices (`consent.js`, `consent.css`), zoom to fill (`fill.js`, `fill.css`), returning to Shorts (`shorts.js`) and video quality limits (`quality.js`). |
 | `app/src/main/assets/verses/verses.md` | The built-in verses. |
 | `app/src/main/assets/notices/` | About text and the engine's licence notices. The privacy policy is added at build time from `privacy.html` (one copy for the web page and the app). |
-| `app/src/test/` | Kotlin unit tests and the guard cache tests (`node --test app/src/test/js/guard.test.cjs`). |
+| `app/src/test/` | Kotlin unit tests and the guard tests (`node --test app/src/test/js/*.test.cjs`). |
 | `tools/` | Engine updates, licence inventory and notices, the release-key script. |
 
 ## Building

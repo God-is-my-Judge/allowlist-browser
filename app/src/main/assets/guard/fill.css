@@ -1,11 +1,55 @@
 /* Zoom to fill (see fill.js): the video a full-screen player is showing covers the screen, its
-   edges trimmed. Only the marked video changes: the player's own controls stay put. A video that
+   edges trimmed. A video that
    is itself full screen is already the screen's size. A video inside a full-screen player is
    pinned to the screen, whatever size and place the player gave it (YouTube sets those inline;
    a user style marked important outranks them). */
 video[data-allowlist-fill] {
   object-fit: cover !important;
   object-position: 50% 50% !important;
+}
+
+/* Full-screen YouTube actions live inside its own fading controls. */
+:fullscreen [data-allowlist-track] { display: none !important; }
+:fullscreen button[data-allowlist-jump] {
+  display: inline-flex !important;
+  align-items: center !important;
+  justify-content: center !important;
+  width: 48px !important;
+  height: 48px !important;
+  margin: 0 !important;
+  border: 0 !important;
+  padding: 0 !important;
+  border-radius: 50% !important;
+  background: rgb(0 0 0 / 38%) !important;
+  color: #fff !important;
+  touch-action: manipulation !important;
+}
+:fullscreen button[data-allowlist-jump]:active { background: rgb(80 80 80 / 65%) !important; }
+:fullscreen button[data-allowlist-jump] svg {
+  width: 28px !important;
+  height: 28px !important;
+  fill: #fff !important;
+  pointer-events: none !important;
+}
+:fullscreen button[data-allowlist-jump] text { font: bold 9px sans-serif !important; }
+
+@media (orientation: portrait) {
+  :fullscreen .caption-window[style*="--allowlist-caption-top"] {
+    top: var(--allowlist-caption-top) !important;
+    bottom: auto !important;
+    margin-block: 0 !important;
+  }
+  :fullscreen[style*="--allowlist-time-top"] .player-controls-bottom {
+    top: var(--allowlist-time-top) !important;
+    bottom: auto !important;
+  }
+  :fullscreen[style*="--allowlist-time-top"] yt-progress-bar.watch-page-progress-bar {
+    top: calc(var(--allowlist-time-top) + 44px) !important;
+    bottom: auto !important;
+  }
+  :fullscreen[style*="--allowlist-play-top"] .player-controls-middle {
+    top: var(--allowlist-play-top) !important;
+  }
 }
 
 video[data-allowlist-fill]:not(:fullscreen) {
@@ -33,6 +77,9 @@ video[data-allowlist-fill]:not(:fullscreen) {
    at the top. Turned sideways, the player places it as before. */
 @media (orientation: portrait) {
   video[data-allowlist-place] {
+    /* Keep YouTube's moving ambient colour behind the video out of the unused space, including
+       after a seek. The player's controls and captions still draw above the video. */
+    background: #000 !important;
     object-fit: contain !important;
     object-position: 50% 50% !important;
   }

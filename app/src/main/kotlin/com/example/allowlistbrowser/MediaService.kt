@@ -62,8 +62,7 @@ class MediaService : Service() {
         private fun buttons(c: Context): MediaControls.Buttons {
             val prefs = Ui.prefs(c)
             return controls?.buttons(
-                prefs.getBoolean(MediaControls.PREVIOUS_PREF, MediaControls.DEFAULT_PREVIOUS),
-                prefs.getBoolean(MediaControls.NEXT_PREF, MediaControls.DEFAULT_NEXT),
+                PlaybackSide.BACK.read(prefs), PlaybackSide.FORWARD.read(prefs),
             ) ?: MediaControls.Buttons(null, null)
         }
 
@@ -182,8 +181,8 @@ class MediaService : Service() {
                 override fun onStop() { gecko?.pause() }
                 override fun onSkipToNext() = press(buttons(this@MediaService).forward)
                 override fun onSkipToPrevious() = press(buttons(this@MediaService).back)
-                override fun onRewind() = press(MediaButton.BACK)
-                override fun onFastForward() = press(MediaButton.FORWARD)
+                override fun onRewind() = jump(PlaybackSide.BACK)
+                override fun onFastForward() = jump(PlaybackSide.FORWARD)
                 override fun onCustomAction(action: String, extras: Bundle?) = pressAction(action)
 
                 // Android's default callback ignores headset Next/Previous when those slots
@@ -233,6 +232,8 @@ class MediaService : Service() {
         press(listOfNotNull(current.back, current.forward).firstOrNull { it.action == action })
     }
 
+    private fun jump(side: PlaybackSide) = press(side.jump(side.read(Ui.prefs(this))))
+
     private fun press(button: MediaButton?) {
         val player = gecko ?: return
         if (button == null || mayResume?.invoke() != true) return
@@ -240,7 +241,7 @@ class MediaService : Service() {
         when (button) {
             MediaButton.NEXT -> player.nextTrack()
             MediaButton.PREVIOUS -> player.previousTrack()
-            MediaButton.BACK, MediaButton.FORWARD ->
+            MediaButton.BACK, MediaButton.BACK_30, MediaButton.FORWARD, MediaButton.FORWARD_15 ->
                 controls?.jump(button.seconds, SystemClock.elapsedRealtime())?.let { player.seekTo(it, false) }
         }
     }

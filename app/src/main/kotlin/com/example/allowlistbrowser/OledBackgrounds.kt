@@ -17,7 +17,7 @@ internal class OledBackgrounds(private val context: Context) : WebExtension.Mess
 
     private fun activeCutoff(): Int {
         val prefs = Ui.prefs(context)
-        return if (prefs.getBoolean(ENABLED, false) && Ui.paletteFor(context) == BrowserTheme.Palette.BLACK) level(context) else 0
+        return if (prefs.getBoolean(ENABLED, true) && Ui.paletteFor(context) == BrowserTheme.Palette.BLACK) level(context) else 0
     }
 
     private fun send(port: WebExtension.Port) {
@@ -51,7 +51,7 @@ internal class OledBackgrounds(private val context: Context) : WebExtension.Mess
 
         fun controls(c: Context): View {
             val prefs = Ui.prefs(c)
-            val enabled = prefs.getBoolean(ENABLED, false)
+            val enabled = prefs.getBoolean(ENABLED, true)
             val box = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             val details = LinearLayout(c).apply { orientation = LinearLayout.VERTICAL }
             val title = TextView(c).apply { setTextColor(Ui.INK); textSize = 15f }

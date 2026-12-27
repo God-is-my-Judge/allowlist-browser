@@ -1,0 +1,37 @@
+/* User styles on YouTube only. YouTube owns the text, timing, track and CC switch.
+   The player can keep its tiny PiP measurements when it rebuilds a cue. Set the font
+   on the segments themselves and let the lines wrap at the new size. */
+.ytp-caption-window-container .caption-window,
+.ytp-caption-window-container .caption-window :is(.captions-text, .caption-visual-line, .ytp-caption-segment) {
+  font-size: var(--allowlist-caption-size, 18px) !important;
+  line-height: 1.18 !important;
+  white-space: pre-wrap !important;
+  overflow-wrap: anywhere !important;
+}
+.ytp-caption-window-container .ytp-caption-segment {
+  display: inline !important;
+  box-decoration-break: clone !important;
+}
+
+/* The mobile player reserves a strip at the right of the caption container.
+   Use the whole picture for centred cues, including in an embedded player. */
+.ytp-caption-window-container:has(.caption-window:is([style*="left: 50%"], [style*="left:50%"])) {
+  left: 0 !important;
+  right: 0 !important;
+  width: auto !important;
+}
+
+/* YouTube also fixes the width and negative margin in pixels using the old font.
+   Let even four large lines fit without the player's transparent eight-pixel border. */
+.ytp-caption-window-container .caption-window {
+  box-sizing: border-box !important;
+  width: max-content !important;
+  max-width: calc(100% - 12px) !important;
+  height: auto !important;
+  border-width: 0 !important;
+  padding: 2px 8px !important;
+}
+.ytp-caption-window-container .caption-window:is([style*="left: 50%"], [style*="left:50%"]) {
+  margin-left: 0 !important;
+  translate: -50% 0 !important;
+}

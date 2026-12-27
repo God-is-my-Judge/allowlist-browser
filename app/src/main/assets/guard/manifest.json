@@ -1,7 +1,7 @@
 {
   "manifest_version": 2,
   "name": "Allowlist guard",
-  "version": "1.25",
+  "version": "1.35",
   "description": "Built into the Allowlist Browser: asks the app about every request the engine makes, and cancels the ones that aren't allowed. When the app asks, it also reads the page in the tab for Reader view and Find across tabs, makes a full-screen video fill the screen and shows only the video in the picture-in-picture window, keeps video players to the quality chosen in Settings, and hides cookie notices unless that's switched off.",
   "browser_specific_settings": {
     "gecko": {
@@ -14,6 +14,22 @@
     ]
   },
   "content_scripts": [
+    {
+      "matches": ["https://*.youtube.com/*", "https://*.youtube-nocookie.com/*"],
+      "css": ["youtube-focus.css", "youtube-captions.css"],
+      "css_origin": "user",
+      "js": ["youtube-focus.js", "youtube-captions.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["https://m.youtube.com/*", "https://www.youtube.com/*"],
+      "css": ["shorts-controls.css"],
+      "css_origin": "user",
+      "js": ["shorts.js", "shorts-controls.js"],
+      "run_at": "document_start",
+      "all_frames": false
+    },
     {
       "matches": [
         "<all_urls>"
@@ -59,7 +75,7 @@
       "matches": ["http://*/*", "https://*/*"],
       "css": ["fill.css"],
       "css_origin": "user",
-      "js": ["fill.js"],
+      "js": ["youtube-player.js", "fill.js"],
       "run_at": "document_end",
       "all_frames": true
     }

@@ -2,6 +2,9 @@ package com.example.allowlistbrowser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.ActivityOptions
+import android.app.AppOpsManager
+import android.app.KeyguardManager
 import android.app.PictureInPictureParams
 import android.content.Intent
 import android.content.pm.ActivityInfo
@@ -13,6 +16,8 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
+import android.os.SystemClock
 import android.util.Rational
 import android.view.Gravity
 import android.view.MotionEvent
@@ -33,12 +38,12 @@ import java.lang.ref.WeakReference
  * A page's full-screen video, in a window of its own over the browser ([FullScreenVideo]): its
  * video's full-screen button. Android's bars go, the screen turns sideways for a wide video unless
  * Android's auto-rotate is off, and the screen stays on while it plays. Back leaves full screen.
- * Spreading two fingers zooms the video to fill the screen ([VideoFill]). Swiping home while it
- * plays shrinks this window, not the browser, to a picture-in-picture window ([updatePip]): Android
+ * Spreading two fingers zooms the video to fill the screen ([VideoFill]). Leaving for Home or
+ * another app while it plays takes the video into picture-in-picture ([updatePip]): Android
  * gives it a task of its own, so the browser stays in recent apps, and its other tabs can be used
  * while the video plays on.
  */
-class VideoActivity : Activity() {
+open class VideoActivity : Activity() {
     private var lent: FullScreenVideo.Lent? = null
     private lateinit var content: FrameLayout
     private lateinit var geckoView: GeckoView
@@ -50,6 +55,10 @@ class VideoActivity : Activity() {
     private var keptActive = false                 // runs on with the screen off (see updateKeepActive)
     private var pinnedSurface: SurfaceView? = null // the page's surface, held at full size in the small window
     private var pinnedSize: Pair<Int, Int>? = null
+    private val pipEntry = VideoPipEntry()
+    private var switchSource: VideoActivity? = null
+    private var waitingForPipSize = false
+    private var leavingFullScreen = false
 
     /** In front and full screen: not the small window, and not on its way out. */
     private val shown get() = resumed && !inPip && !isFinishing
@@ -57,10 +66,27 @@ class VideoActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         // Nothing to show: the page left full screen before this opened, or the app was restarted.
-        val lent = FullScreenVideo.lent?.takeIf { it.window() == null && it.session.isOpen }
-        if (lent == null) { finish(); withoutAnimation(); return }
-        this.lent = lent
-        lent.window = WeakReference(this)
+        val lent = FullScreenVideo.lent?.takeIf { it.session.isOpen } ?: return finishAndClose()
+        val source = lent.window()
+        if (this is AppSwitchVideoActivity) {
+            // AndroidX's app-switch approach. Only a fresh, separate video task may move
+            // behind the app the user picked. Keep ownership with the old window until entry succeeds.
+            if (source == null || !isTaskRoot || taskId == source.taskId ||
+                !source.canTransfer(switchId())) return finishAndClose()
+            // Hide the whole window, including Gecko's separate video surface and the black
+            // background. A translucent theme alone lets both flash over the chosen app.
+            waitingForPipSize = true
+            window.attributes = window.attributes.apply { alpha = 0f }
+            if (Build.VERSION.SDK_INT >= 34) {
+                overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, 0, 0)
+                overrideActivityTransition(OVERRIDE_TRANSITION_CLOSE, 0, 0)
+            } else withoutAnimation()
+            switchSource = source
+        } else {
+            if (source != null) return finishAndClose()
+            this.lent = lent
+            lent.window = WeakReference(this)
+        }
         videoSize = lent.size
         videoBars = lent.bars
         keptActive = true   // the browser kept the page running while it moved here
@@ -107,6 +133,11 @@ class VideoActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 33) {
             onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leaveFullScreen() }
         }
+        if (switchSource != null) {
+            // Don't ask Android to rotate or show this window over the chosen app.
+            if (!moveTaskToBack(true)) finishAndClose()
+            return
+        }
         systemBars()
         fitCutout()
         turnForVideo()
@@ -118,7 +149,7 @@ class VideoActivity : Activity() {
     private fun takePage() {
         val lent = lent ?: return
         if (geckoView.session != null) return
-        lent.handOver()
+        if (this !is AppSwitchVideoActivity) lent.handOver()
         if (!lent.session.isOpen) return returnToBrowser()
         geckoView.setSession(lent.session)
         updateKeepActive()
@@ -142,6 +173,7 @@ class VideoActivity : Activity() {
 
     /** Its player started or stopped. */
     fun playingChanged() {
+        if (lent?.playing != true) pipEntry.cancel()
         keepScreenOn()
         updateKeepActive()
         updatePip()
@@ -190,6 +222,8 @@ class VideoActivity : Activity() {
     private fun leaveFullScreen() {
         val session = lent?.session ?: return finishAndClose()
         if (!session.isOpen) return returnToBrowser()
+        leavingFullScreen = true
+        updatePip()
         session.exitFullScreen()
         content.removeCallbacks(notLeaving)
         content.postDelayed(notLeaving, LEAVE_WAIT)
@@ -365,7 +399,7 @@ class VideoActivity : Activity() {
     // ---- picture in picture ------------------------------------------------------------------
 
     /** A video that's playing can become a picture-in-picture window. */
-    private fun pipReady() = lent?.playing == true &&
+    private fun pipReady() = !leavingFullScreen && !isFinishing && lent?.playing == true &&
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     /**
@@ -397,25 +431,83 @@ class VideoActivity : Activity() {
         runCatching { setPictureInPictureParams(pipParams()) }
     }
 
-    // Android 8 to 11: on the way home.
+    // Android 12+ normally enters automatically for Home. A horizontal switch or choosing
+    // another task from Overview can instead deliver a leave hint and refuse in-place PiP.
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (Build.VERSION.SDK_INT < 31 && pipReady()) {
+        val id = pipEntry.onLeave(
+            ready = shown && pipReady() && !isInPictureInPictureMode && !isChangingConfigurations,
+            sdk = Build.VERSION.SDK_INT, requestId = SystemClock.elapsedRealtimeNanos(),
+        ) {
             pinPage(true)
-            runCatching { enterPictureInPictureMode(pipParams()) }
-        }
+            runCatching { enterPictureInPictureMode(pipParams()) }.getOrNull()
+        } ?: return
+        if (!canTransfer(id)) return
+        // Start as part of this user action while the outgoing activity is still in front.
+        val intent = Intent(this, AppSwitchVideoActivity::class.java).putExtra(SWITCH_REQUEST, id)
+            .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_MULTIPLE_TASK or
+                Intent.FLAG_ACTIVITY_NO_USER_ACTION)
+        val options = ActivityOptions.makeCustomAnimation(this, 0, 0)
+        runCatching { startActivity(intent, options.toBundle()) }.onFailure { pipEntry.cancel() }
+    }
+
+    private fun switchId() = intent.getLongExtra(SWITCH_REQUEST, 0L)
+
+    private fun canTransfer(id: Long): Boolean {
+        val video = lent ?: return false
+        if (!pipEntry.matches(id) || !started || inPip || isInPictureInPictureMode ||
+            !pipReady() || pinnedSize == null || !video.session.isOpen || geckoView.session !== video.session ||
+            FullScreenVideo.lent !== video || video.window() !== this) return false
+        if (!getSystemService(PowerManager::class.java).isInteractive ||
+            getSystemService(KeyguardManager::class.java).isKeyguardLocked) return false
+        @Suppress("DEPRECATION")
+        return getSystemService(AppOpsManager::class.java).checkOpNoThrow(
+            AppOpsManager.OPSTR_PICTURE_IN_PICTURE, applicationInfo.uid, packageName,
+        ) == AppOpsManager.MODE_ALLOWED
+    }
+
+    /** Move the already playing session, including its held drawing size. Never issue Play. */
+    private fun acceptSwitch(source: VideoActivity): Boolean {
+        if (source.resumed || !source.canTransfer(switchId())) return false
+        val video = source.lent ?: return false
+        val size = source.pinnedSize ?: return false
+        source.pipEntry.cancel()
+        if (!holdSurface(size)) return false
+        if (!runCatching { enterPictureInPictureMode(source.pipParams()) }.getOrDefault(false)) return false
+        inPip = true
+        lent = video
+        video.window = WeakReference(this)
+        source.lent = null
+        source.content.removeCallbacks(source.hideBarsAgain)
+        source.geckoView.releaseSession()
+        source.finishAndClose()
+        content.post { fitPipPage() }
+        return true
+    }
+
+    override fun onPictureInPictureUiStateChanged(pipState: android.app.PictureInPictureUiState) {
+        if (Build.VERSION.SDK_INT >= 31) super.onPictureInPictureUiStateChanged(pipState)
+        if (Build.VERSION.SDK_INT >= 35 && pipState.isTransitioningToPip && pipReady()) pinPage(true)
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
         super.onPictureInPictureModeChanged(isInPictureInPictureMode, newConfig)
         if (lent == null) return
+        // From Recents, Android can report PiP before onPause, especially after expanding it.
+        if (isInPictureInPictureMode && !inPip) pinPage(true)
         inPip = isInPictureInPictureMode
         if (inPip) {
+            pipEntry.cancel()
             content.post { fitPipPage() }
         } else {
             pinPage(false)
             // Still started: the expand button, and the page is back as it was. Stopped: the ✕.
             if (!started) { dismiss(); return }
+            if (this is AppSwitchVideoActivity && Build.VERSION.SDK_INT >= 31) {
+                revealSwitchWindow()
+                setTranslucent(false)
+                fitCutout()
+            }
             // Full screen again, without Android's bars that came back with the window.
             systemBars()
             turnForVideo()
@@ -445,11 +537,16 @@ class VideoActivity : Activity() {
             return
         }
         if (pinnedSurface != null || inPip || geckoView.width == 0 || geckoView.height == 0) return
+        holdSurface(geckoView.width to geckoView.height)
+    }
+
+    private fun holdSurface(size: Pair<Int, Int>): Boolean {
         val surface = (0 until geckoView.childCount).map(geckoView::getChildAt)
-            .firstOrNull { it is SurfaceView } as? SurfaceView ?: return
-        surface.holder.setFixedSize(geckoView.width, geckoView.height)
+            .firstOrNull { it is SurfaceView } as? SurfaceView ?: return false
+        surface.holder.setFixedSize(size.first, size.second)
         pinnedSurface = surface
-        pinnedSize = geckoView.width to geckoView.height
+        pinnedSize = size
+        return true
     }
 
     /**
@@ -459,8 +556,8 @@ class VideoActivity : Activity() {
      * lets go anyway. Screen off and on again, the page is already full size and lets go at once.
      */
     private fun releaseWhenFull(surface: SurfaceView, held: Pair<Int, Int>?) {
-        fun full() = !inPip && held != null && geckoView.width > 0 &&
-            geckoView.width.toLong() * geckoView.height >= held.first.toLong() * held.second * 7 / 10
+        fun full() = !inPip && held != null &&
+            VideoWindow.isFullSize(geckoView.width, geckoView.height, held.first, held.second)
         var done = false
         var listener: View.OnLayoutChangeListener? = null
         val release = Runnable {
@@ -483,17 +580,36 @@ class VideoActivity : Activity() {
     private fun fitPipPage() {
         val page = pinnedSize ?: return
         if (!inPip || content.width == 0 || content.height == 0) return
+        if (waitingForPipSize && Build.VERSION.SDK_INT >= 31) {
+            // The mode change can arrive while the window still fills the display. Both the
+            // mode callback and the next layout call fitPipPage, in either order.
+            if (!isInPictureInPictureMode) return
+            val full = windowManager.maximumWindowMetrics.bounds
+            if (VideoWindow.isFullSize(content.width, content.height, full.width(), full.height())) return
+            revealSwitchWindow()
+        }
         val (w, h) = VideoWindow.pageInWindow(page, videoSize, content.width to content.height, videoBars)
         val now = geckoView.layoutParams as? FrameLayout.LayoutParams
         if (now != null && now.width == w && now.height == h && now.gravity == Gravity.CENTER) return
         geckoView.layoutParams = FrameLayout.LayoutParams(w, h, Gravity.CENTER)
     }
 
+    private fun revealSwitchWindow() {
+        if (!waitingForPipSize) return
+        waitingForPipSize = false
+        window.attributes = window.attributes.apply { alpha = 1f }
+    }
+
     // ---- lifecycle ---------------------------------------------------------------------------
 
     override fun onStart() {
         super.onStart()
+        switchSource?.let { source ->
+            switchSource = null
+            if (!acceptSwitch(source)) return finishAndClose()
+        }
         started = true
+        lent?.visible = true
         contentResolver.registerContentObserver(
             android.provider.Settings.System.getUriFor(android.provider.Settings.System.ACCELEROMETER_ROTATION), false, rotationSetting,
         )
@@ -502,6 +618,7 @@ class VideoActivity : Activity() {
 
     override fun onResume() {
         super.onResume()
+        pipEntry.cancel()
         resumed = true
         if (!inPip) pinPage(false)   // paused without becoming the small window (the screen went off)
     }
@@ -515,7 +632,10 @@ class VideoActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        pipEntry.cancel()
+        if (!started) return
         started = false
+        lent?.visible = false
         contentResolver.unregisterContentObserver(rotationSetting)
         // Background play: this window is out of sight (the screen went off, or the small window's
         // ✕), so the page is told it's hidden. A site that pauses itself then, as YouTube does
@@ -530,6 +650,10 @@ class VideoActivity : Activity() {
     }
 
     private companion object {
+        const val SWITCH_REQUEST = "video-switch-request"
         const val LEAVE_WAIT = 1500L   // ms for a page to leave full screen when Back asks
     }
 }
+
+/** A translucent launch lets Android finish showing the chosen app while the video enters PiP. */
+class AppSwitchVideoActivity : VideoActivity()

@@ -53,6 +53,19 @@ class AddressTextTest {
         assertEquals("http://example.com/a/b", shorten("http://www.example.com/a/b", 22))
     }
 
+    @Test fun longHttpAddressesKeepTheSchemeWhenTheHostStillFits() {
+        val url = "http://very-long-subdomain.example.org"
+        assertEquals("http://…example.org", shorten(url, 19))
+        assertEquals("…example.org", shorten(url, 12))
+        assertEquals("example.org", shorten("http://example.org", 12))
+    }
+
+    @Test fun keepTheSiteNameBeforeTheSchemeOnCountryAndSharedDomains() {
+        assertEquals("example.co.uk", shorten("http://example.co.uk", 15))
+        assertEquals("user.github.io", shorten("http://user.github.io", 16))
+        assertEquals("http://…example.co.uk", shorten("http://news.example.co.uk", 21))
+    }
+
     @Test fun aVeryNarrowBarKeepsTheEndOfTheSite() {
         val s = shorten(album, 14)
         assertTrue(s, s.startsWith("…") && s.endsWith(".com/…") && s.length <= 14)

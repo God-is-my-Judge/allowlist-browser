@@ -19,11 +19,22 @@ class MediaControlsTest {
 
     @Test fun eachButtonCanPreferTracksOrTimeIndependently() {
         player.features = Feature.NEXT_TRACK or Feature.PREVIOUS_TRACK
-        assertEquals(MediaControls.Buttons(PREVIOUS, NEXT), player.buttons(preferPrevious = true))
-        assertEquals(MediaControls.Buttons(BACK, FORWARD), player.buttons(preferNext = false))
-        assertEquals(MediaControls.Buttons(PREVIOUS, FORWARD), player.buttons(true, false))
+        assertEquals(MediaControls.Buttons(PREVIOUS, NEXT), player.buttons(back = PREVIOUS))
+        assertEquals(MediaControls.Buttons(BACK, FORWARD), player.buttons(forward = FORWARD))
+        assertEquals(MediaControls.Buttons(PREVIOUS, FORWARD), player.buttons(PREVIOUS, FORWARD))
         player.features = Feature.SEEK_TO
-        assertEquals(MediaControls.Buttons(BACK, FORWARD), player.buttons(true, true))
+        assertEquals(MediaControls.Buttons(BACK, FORWARD), player.buttons(PREVIOUS, NEXT))
+    }
+
+    @Test fun bothIntervalsWorkInBothDirectionsEvenWithTracksAvailable() {
+        player.features = Feature.NEXT_TRACK or Feature.PREVIOUS_TRACK
+        assertEquals(listOf(BACK, BACK_30, PREVIOUS), PlaybackSide.BACK.choices)
+        assertEquals(listOf(FORWARD_15, FORWARD, NEXT), PlaybackSide.FORWARD.choices)
+        assertEquals(MediaControls.Buttons(BACK_30, FORWARD_15), player.buttons(BACK_30, FORWARD_15))
+        assertEquals(MediaControls.Buttons(PREVIOUS, FORWARD_15), player.buttons(PREVIOUS, FORWARD_15))
+        assertEquals(30.0, player.jump(BACK_30.seconds, 0)!!, 0.001)
+        assertEquals(45.0, player.jump(FORWARD_15.seconds, 0)!!, 0.001)
+        assertEquals(MediaControls.Buttons(null, null), MediaControls().buttons(BACK_30, FORWARD_15))
     }
 
     @Test fun missingAndLiveTimelinesOfferOnlyAvailableTrackActions() {

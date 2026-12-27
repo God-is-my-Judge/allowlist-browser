@@ -127,8 +127,13 @@ class FrequentTest {
         assertEquals("a page from another site is dropped", emptyList<Frequent.Page>(), damaged.sites.getValue("a.example").pages)
     }
 
+    @Test fun frequentComesFirstByDefault() {
+        assertEquals(listOf(StartFirst.FREQUENT, StartFirst.BOOKMARKS, StartFirst.SITES), StartFirst.of(null).order())
+        assertEquals(StartFirst.FREQUENT, StartFirst.of("unknown"))
+    }
+
     @Test fun theChosenSectionComesFirst() {
-        assertEquals(listOf(StartFirst.BOOKMARKS, StartFirst.SITES, StartFirst.FREQUENT), StartFirst.of(null).order())
+        assertEquals(listOf(StartFirst.BOOKMARKS, StartFirst.SITES, StartFirst.FREQUENT), StartFirst.of("bookmarks").order())
         assertEquals(listOf(StartFirst.FREQUENT, StartFirst.BOOKMARKS, StartFirst.SITES), StartFirst.of("frequent").order())
         assertEquals(listOf(StartFirst.SITES, StartFirst.BOOKMARKS, StartFirst.FREQUENT), StartFirst.of("sites").order())
     }

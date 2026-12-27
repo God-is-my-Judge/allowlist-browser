@@ -15,9 +15,10 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 
 - **Allowlist only by default.** Add domains or single pages. Under **Settings › Admin › Browser
   mode**, the trusted partner chooses **Allowlist only** or **Scheduled general access**, which also
-  opens off-list sites during a weekly time group. From **Settings & More**, anyone can end the current
+  opens off-list sites during a weekly time group. From **Settings**, anyone can end the current
   opening early and let the next one start on schedule, or keep general access off until the
-  next correct PIN entry. A timed pause can be extended to require the PIN at any point.
+  next regular PIN unlock. Approving a single address leaves general access paused.
+  A timed pause can be extended to require the PIN at any point.
 - **Adding takes the PIN; removing doesn't.** The "Not on the list" screen asks for just the page,
   its host (read.csbible.com) or the whole site (csbible.com and its subdomains), whichever apply,
   or type one in **Settings › Allowlist › Ask for a site**. Your trusted partner approves it under **Admin ›
@@ -32,8 +33,10 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 - **Backup** opens from either list and includes the Allowlist and Block list, and your bookmarks
   unless you untick **Include bookmarks**.
 - **Immediate setup.** The public edition starts with the built-in Bible sites and worship album. Set the PIN with your trusted partner and approved sites can open immediately. An update preserves any countdown already started by an older version.
-- **Blocked on this page** in **Settings & More** shows what a page tried to load and what each host is, so a missing
-  part (pictures, audio, a CAPTCHA) can be requested for that page only.
+- **Blocked** in **⋮** shows what a page tried to load and what each host is, so a missing
+  part such as pictures or audio can be requested for that page only. **Allow with PIN** on
+  a blocked page or in the report lets your trusted partner approve a specific entry. Check
+  its reach on the PIN screen. A separate block or schedule can still keep the page closed.
 - **A real browser:** its own engine (Mozilla's GeckoView, so no other browser is needed), tabs,
   bookmarks, back and forward, music that keeps playing with the screen locked, full-screen video
   that carries on in a picture-in-picture window when you go home, while you use other tabs, and
@@ -42,32 +45,40 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   skip tracking redirects and drop who-clicked tags as they open, light, dark and pure-black
   themes, the address bar at the top or bottom, completing addresses as you type from what's
   already on the phone (your list, open tabs, bookmarks and, with history on, visited sites).
+  Submitted searches use Brave Search by default during general access if the rules allow it.
+  Change the provider or choose **Address only** under **Settings › Browser › Address bar**.
 - **Find in page** searches the open page, with **Aa** (match case) and **Word** (whole words) at the
   end of the field. The **Bookmarks** menu row also has an **Add** button.
-  **Web text size** under **Settings & More › Browser** follows Android by default and offers a separate size.
-- **Find across tabs** in **Settings & More** searches the text of selected open pages, with the same
+  **Web text size** under **Settings › Browser** follows Android by default and offers a separate size.
+- **Find across tabs**, beside **Find in page** in **⋮**, searches selected tabs by address and
+  available title, plus the text of loaded pages. It uses the same
   options and **.\*** to search with a pattern (a regular expression). Open a matching tab to step
   through its matches, then use **Back to results** to return to the list.
 - **Reader** shows the current page's article in a simpler layout, keeping the page's headings,
   italics and small capitals, and Bible verse numbers and footnote letters raised and apart from
   the words. **A−** and **A+** resize it all together.
-- The new tab lists **Bookmarks** and **Sites you chose**, most used first; **Reorder** switches to
+- The new tab shows **Frequent** first by default. **Bookmarks** and **Sites you chose**
+  start in order of use. **Reorder** switches to
   A to Z or newest first. With history on, **Frequent** adds up to ten sites you come back to, each
   by the site's name and opening its front page (where your list opens only some of a site's pages,
   the one you visit most); the days you return count more than one day's many visits. Hold any of
   them to open it in a new tab behind this one, and tap **Switch to it** to go there; a Frequent
   item can be removed there. **Sites you chose** folds to one line with a tap on its heading.
-  **Settings & More › Browser › Show first** chooses which of the three comes first. **Tabs** can duplicate an open
+  **Settings › Browser › New tab page › Show first** chooses which of the three comes first. **Tabs** can duplicate an open
   page or copy the allowed tab titles and addresses as Markdown.
 - **History** can save visits on this device, including each video YouTube moves to without
   loading a new page. It starts off, and **Use temporary site data** doesn’t change it. **Downloads** come only from sites and pages on the Allowlist, never from sites
   open only through general access, and each one asks first. Anyone can turn them off in
-  **Settings & More › Downloads**; turning them back on takes the PIN. Use **Save a copy** to choose
+  **⋮ › Downloads**; turning them back on takes the PIN. Use **Save a copy** to choose
   where to export a file.
 - **Check an address** in **Admin › Browser mode** explains the current rule without visiting the
   address. When a schedule keeps a page closed, its notice shows the next opening when available.
-  Optional address-bar search runs during
-  general access and follows the same rules as opening a URL.
+  Address-bar searches follow the same rules as opening a URL.
+- Swipe across the address bar to switch tabs. In **Settings › Browser › Address bar**,
+  you can turn off **Switch tabs with a swipe** or reverse its direction.
+- Keep up to **100 tabs**. On restart, only the selected page loads. The browser usually keeps
+  12 recent pages in memory and protects playing media and picture-in-picture. Older pages
+  reload when selected and can lose their scroll position, Back history and unsaved edits.
 - Use the pencil beside a bookmark to rename it. Tabs place the newest pages nearest the address
   bar. In **Tabs**, **Undo close tab** reopens the last page for about 10 seconds, longer if Android’s
   accessibility settings request it. Then **Recently closed** lets you choose from your last 10 closed
@@ -76,25 +87,92 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   last for this browser session.
 - **Tab previews:** in the tab list, touch and hold a tab, then slide through the rows. The
   preview changes as your finger reaches each tab. Let go to open the tab shown, or slide onto the
-  red **Cancel** bar at the top or bottom to stay in the list. Previews use recent images of pages you've viewed, kept in memory only, and clear when you
-  leave the app or the screen turns off (not when you open History or Settings). They can be turned off under **Settings & More › Browser**.
-- **Settings & More › Browser › Theme** follows your phone by default, with pure black
+  red **Cancel** bar at the top or bottom to stay in the list. Temporary tabs have no picture.
+  By default, the browser keeps the 20 most recent regular tab previews encrypted on this phone for
+  up to seven days across restarts. That view can include personal details. Closing a tab
+  removes its picture. Turn off **Settings › Browser › Tabs and site data › Keep previews
+  for 7 days** to delete saved pictures and keep previews in memory only. Saving requires
+  reopening tabs and keeping regular site data between sessions.
+- **Settings › Browser › Appearance › Theme** follows your phone by default, with pure black
   backgrounds in dark mode. Choose **Light** or **Dark** to keep one theme all day.
   Turn off **Use pure black in dark mode** for dark gray. The switch is hidden in **Light**.
 - When the browser is pure black, **Blacken dark website backgrounds** offers a separate
-  cutoff and a live preview. This switch starts off. Raising the cutoff turns more solid
+  cutoff and a live preview. It starts on at **#303030**. Raising the cutoff turns more solid
   website backgrounds black. Text, images and gradients keep their colors.
-- **Temporary tabs** are optional. Turn on **Show temporary tab option** under **Settings & More › Browser**. In Tabs, use the arrow beside **New tab** and choose **New temporary tab**. Temporary tabs share a separate login and follow the same site rules. The clock beside the tab count marks a temporary tab. Use the same arrow to **End temporary session**, or close its last tab. Leaving the app in the background keeps the session open.
+- **Temporary tabs** are optional. Turn on **Show temporary tab option** under **Settings › Browser › Tabs and site data**. In Tabs, use the arrow beside **New tab** and choose **New temporary tab**. Temporary tabs share a separate login and follow the same site rules. The clock beside the tab count marks a temporary tab. Use the same arrow to **End temporary session**, or close its last tab. Leaving the app in the background keeps the session open.
 - **Phone numbers, email addresses, text messages and maps** in a page's links open in the phone's
   own Phone, email, Messages or Maps app, filled in, with nothing called or sent until you do it
   there. Hold one to copy it. A page's own **Share** button opens Android's share sheet. Links meant
   for any other app (app stores, `intent:` links, an app's own links) don't open, because they can
   lead to another browser or an installer.
 - **Duplicate tab** at the top of the tab list opens the current page again in a new tab.
-  **Copy URLs** (off unless turned on under **Settings & More › Browser**) copies the open tabs'
+  **Copy URLs** (off unless turned on under **Settings › Browser**) copies the open tabs'
   addresses as a Markdown list.
 - **Scripture on each new tab,** with each publisher’s notice and reading links. You can choose which
-  passages to display by importing your own selection under **Settings & More › Browser**.
+  passages to display by importing your own selection under **Settings › Browser**, keep one passage
+  all day, or pin one to every new tab.
+- **Approve with an authenticator.** Under **Admin › PIN**, your trusted partner can pair an
+  authenticator app on their own phone. A six-digit code then approves a waiting request for one
+  exact host without sharing the PIN. A code can't show which site your partner meant, so confirm
+  the address together first. Pages, subdomains and the rest of Admin still take the PIN.
+- **Requests carry a title and an optional reason.** In **Admin › Requests**, **Visit** shows a
+  read-only preview of the requested page, without scripts or sign-in, and **Back to requests**
+  returns without granting anything. A pause also applies on redirects. The preview
+  explains when the pause ends and where your trusted partner can resume access.
+- **Shared daily limits.** In **Admin › Time groups**, a group can have a daily limit (30 minutes
+  to start) shared by all its sites and pages, with a warning 5 minutes before. Time on screen
+  and playing media both count, and the total resets at midnight.
+- **Since last Admin login** shows each time group's daily average and highest day, and the latest
+  changes to the lists and rules, grouped by date. Anyone can see the current period.
+  The Admin section also shows which blocks affect the allowlist now. No visits or refused attempts are listed.
+- **YouTube without the pull** (**Admin › Site rules › YouTube**, off unless chosen) hides
+  comments, Shorts and recommendations. Videos, search, subscriptions and channels stay. YouTube
+  changes its pages often, so this can miss things after a change.
+- **Read aloud** in Reader uses the phone's own text-to-speech with an installed offline voice. Hold a
+  word and choose **Read from here**, pause and resume, or set the speed from 0.5× to 2×. Reader
+  highlights and follows the words, or short passages if the voice doesn't report each word.
+  **⋮ › Print** prints a listed page or saves it as a PDF when downloads are on. Hold **Reader** in
+  **⋮** to open the first article in a new tab in Reader (off to start). Reader waits briefly
+  for the first page's text to appear. Touching the page cancels the wait.
+- **Settings › Allowlist** keeps site requests and approved addresses together. Use
+  **⋮** beside an entry for its available actions.
+- **Settings › Block list** offers **Pause** for a site, exact host, page or time group.
+  A block takes priority even if the address is on the allowlist. Use **⋮** beside
+  an openable allowlist entry to pause it without visiting. The pause ends at the
+  next scheduled opening, or at midnight for continuous access. **Block instead**
+  keeps it blocked until your trusted partner removes the rule. **This site** includes subdomains.
+  **This host** applies only to that host. Choose **Block** to type an address.
+  Your partner can require the PIN for these actions. To end a pause early, choose
+  **Unlock to resume**, enter the PIN, then tap **Resume** and confirm.
+- **YouTube captions** come in four sizes under **Browser › Music and video**, and a playing Short's buttons
+  fade after a moment. Tap the video to bring them back.
+- **Importing a copy adds by default:** tick the sites and pages to add, without replacing your
+  lists. **Replace** restores a whole backup. Both take the PIN.
+- **Secure DNS** under **Settings › Browser › Privacy** follows the phone, or sends lookups
+  over HTTPS to Cloudflare, Google or Quad9.
+- **Pull down to reload**, and the address bar hides as you scroll down and returns as you scroll
+  up. Each has its own switch under **Browser › Address bar**.
+- Open **⋮** and hold **Reload** for **Desktop site**. Regular tabs remember their
+  view. **Browser › Privacy** lets you disable desktop mode or start new tabs in it.
+- A warning triangle marks HTTP pages and connections the browser reports as
+  insecure. On HTTP pages, `http:` appears in red. Tap the address for an explanation.
+- In **⋮**, the chevron opens **More** toward the page. **Translate**, **Shortcut**,
+  **Shred** and **Save PDF** start there. Availability depends on the current tab,
+  languages and download permissions. **Edit menu** lets you place tools on **Main**
+  or **More**, or switch them **Off**. Settings stays on Main. When More is empty,
+  the sliders icon takes you straight to the editor.
+- Tap **Translate** even when it’s gray to check available languages. **Blocked**
+  lights up when the browser has recorded blocked requests for the current page.
+- In Tabs, the whole page title opens the tab. The controls sit beside its address.
+  Hold the tab count to put a regular tab in one or more named, colored groups.
+  The **Groups** shortcut starts off and can be added in **Edit menu**.
+  Choose a group in Tabs to swipe through its pages. Choose **All** to see every tab.
+  The groups have no effect on your access rules or time limits.
+- **Playback buttons** under **Browser › Music and video** jump by time or change track, for the lock
+  screen, headphones and the small video window.
+- **Search settings** with the magnifying glass in **Settings**, Admin options included.
+  **About and licences › Copy bug report details** copies versions, edition and the last crash
+  category for an email, with no addresses or lists.
 
 ## Its limits
 
@@ -118,7 +196,7 @@ Download the APK for your phone from [Releases](../../releases): `arm64-v8a` for
 `armeabi-v7a` for older and Android Go phones that are 32-bit only. Or add this repository to
 [Obtainium](https://github.com/ImranR98/Obtainium) to get updates, and turn on its option to filter
 APKs by CPU architecture, or it asks which APK to install. Releases are signed; the certificate's SHA-256 fingerprint is listed with each
-release. After installing, have your trusted partner choose and keep the PIN in **⋮ › Settings & More › Admin**.
+release. After installing, have your trusted partner choose and keep the PIN in **⋮ › Settings › Admin**.
 
 ## Use it as your only browser
 
@@ -191,7 +269,7 @@ only moment that needs care is the first install. The certificate’s SHA-256 fi
 
     bd40723ebbed7803f2db5079a4ac379649ccf4d501ef0c4992e2874d5c29307c
 
-and it is repeated in every release’s notes. In the app, **Settings & More › About and licences ›
+and it is repeated in every release’s notes. In the app, **Settings › About and licences ›
 Copy build details** shows the installed copy’s. Compare them. Check a downloaded APK with
 `apksigner verify --print-certs <file>`. The key is kept offline.
 

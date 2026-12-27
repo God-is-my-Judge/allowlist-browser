@@ -1,5 +1,7 @@
 package com.example.allowlistbrowser
 
+import java.time.Instant
+
 /**
  * The engine's startup settings (a YAML file GeckoView reads before it starts, so they
  * apply to its very first connection). Plain Kotlin, unit-tested.
@@ -20,21 +22,25 @@ object GeckoConfig {
         generalAccess: TimeGroup? = null, timedBlocks: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
         timedAllows: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
         pause: GeneralAccessPause = GeneralAccessPause.None,
+        siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
     ): String {
-        if (hosts == null && blocked.isEmpty() && timedBlocks.isEmpty() && timedAllows.isEmpty()) {
+        if (hosts == null && blocked.isEmpty() && timedBlocks.isEmpty() && timedAllows.isEmpty() && siteBlockUntil.isEmpty()) {
             return "function FindProxyForURL(u,h){return 'DIRECT';}"
         }
         // Hosts are normalized names ([a-z0-9.-] only), so they can't break out of the quotes.
         return buildString {
             append("function FindProxyForURL(u,h){h=String(h).toLowerCase();if(h.slice(-1)==='.')h=h.slice(0,-1);")
             append(hostChecks(blocked, REFUSE))
-            if (generalAccess != null || timedBlocks.isNotEmpty() || timedAllows.isNotEmpty()) {
+            if (generalAccess != null || timedBlocks.isNotEmpty() || timedAllows.isNotEmpty() || siteBlockUntil.isNotEmpty()) {
                 append("var t=new Date(),m=((t.getDay()+6)%7)*${MINUTES_PER_DAY}+t.getHours()*60+t.getMinutes();")
             }
+            for ((end, entries) in siteBlockUntil.entries.groupBy({ it.value }, { it.key })) {
+                append("if(t.getTime()<${end.toEpochMilli()}){${hostChecks(entries, REFUSE)}}")
+            }
             for ((group, entries) in timedBlocks) append("if(${hours(group)}){${hostChecks(entries, REFUSE)}}")
-            for ((group, entries) in timedAllows) append("if(!(${hours(group)})){${hostChecks(entries, REFUSE)}}")
+            for ((group, entries) in timedAllows) append("if(!(${grant(group)})){${hostChecks(entries, REFUSE)}}")
             if (generalAccess != null) {
-                val hours = hours(generalAccess)
+                val hours = grant(generalAccess)
                 when (pause) {
                     GeneralAccessPause.None -> append("if($hours)return 'DIRECT';")
                     is GeneralAccessPause.UntilOpening -> append("if(t.getTime()>=${pause.opening.toEpochMilli()}&&($hours))return 'DIRECT';")
@@ -45,6 +51,13 @@ object GeckoConfig {
             else append(hostChecks(hosts, "DIRECT")).append("return '$REFUSE';")
             append("}")
         }
+    }
+
+    private fun grant(group: TimeGroup): String {
+        val scheduled = if (group.windows.isEmpty() && group.limit != null) "true" else hours(group)
+        val pause = group.pause ?: return scheduled
+        val end = pause.until ?: return "false"
+        return "t.getTime()>=${end.toEpochMilli()}&&($scheduled)"
     }
 
     private fun hours(group: TimeGroup): String =
@@ -69,9 +82,10 @@ object GeckoConfig {
         generalAccess: TimeGroup? = null, timedBlocks: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(),
         timedAllows: List<Pair<TimeGroup, List<Allowlist.Entry>>> = emptyList(), safeBrowsing: Boolean = false,
         pause: GeneralAccessPause = GeneralAccessPause.None,
+        siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
     ): String {
         val connect = if (safeBrowsing && hosts != null) hosts + Allowlist.Entry(SafeBrowsing.HOST) else hosts
-        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows, pause)
+        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows, pause, siteBlockUntil)
         val pacUrl = "data:application/x-ns-proxy-autoconfig," + percentEncode(script)
         val prefs = linkedMapOf<String, Any>(
             // the proxy script above; never "try directly" when the dead proxy fails

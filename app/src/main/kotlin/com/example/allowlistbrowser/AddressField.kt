@@ -1,14 +1,24 @@
 package com.example.allowlistbrowser
 
 import android.content.Context
+import android.os.Build
 import android.text.Editable
+import android.text.NoCopySpan
+import android.text.Spanned
+import android.text.TextPaint
 import android.text.TextWatcher
+import android.text.style.CharacterStyle
+import android.text.style.UpdateAppearance
+import android.view.Gravity
+import android.view.View
+import android.view.accessibility.AccessibilityNodeInfo
 import android.view.inputmethod.BaseInputConnection
 import android.view.inputmethod.EditorInfo
 import android.view.inputmethod.InputConnection
 import android.view.inputmethod.InputConnectionWrapper
 import android.view.inputmethod.InputMethodManager
 import android.widget.EditText
+import android.widget.TextView
 
 /**
  * The address bar's text field, which completes what's typed ([AddressCompletion]). The completion
@@ -23,6 +33,54 @@ import android.widget.EditText
 internal class AddressField(context: Context) : EditText(context) {
     /** What [typed] completes to, or null; null for no completion. */
     var completer: ((typed: String) -> String?)? = null
+
+    val connectionNote = TextView(context).apply {
+        visibility = View.GONE
+        gravity = Gravity.CENTER
+        textSize = 14f
+        setTextColor(Ui.RED)
+        setPadding(Ui.dp(context, 12), Ui.dp(context, 4), Ui.dp(context, 12), Ui.dp(context, 4))
+        accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE
+    }
+
+    // Only decorate the displayed text. Never append the warning to a URL or copy its color.
+    private val httpColor = object : CharacterStyle(), UpdateAppearance, NoCopySpan {
+        override fun updateDrawState(tp: TextPaint) { tp.color = Ui.RED }
+    }
+
+    var insecureAddress: String? = null
+        set(value) {
+            field = value
+            updateWarning()
+        }
+
+    fun updateWarning() {
+        val editing = hasFocus()
+        val message = if (editing) PageConnection.explanation(insecureAddress, text) else null
+        connectionWarning = !editing && insecureAddress != null
+        if (message != null && connectionNote.text != message) connectionNote.text = message
+        connectionNote.visibility = if (message != null) View.VISIBLE else View.GONE
+        if ((connectionWarning || message != null) && text.startsWith("http://", ignoreCase = true)) {
+            if (text.getSpanStart(httpColor) != 0 || text.getSpanEnd(httpColor) != 5)
+                text.setSpan(httpColor, 0, 5, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        } else if (text.getSpanStart(httpColor) >= 0) text.removeSpan(httpColor)
+    }
+
+    private var connectionWarning = false
+        set(show) {
+            if (field == show) return
+            field = show
+            if (show) {
+                Ui.leadingIcon(context, this, R.drawable.ic_connection_warning, Ui.RED)
+                compoundDrawablePadding = Ui.dp(context, 6)
+            } else setCompoundDrawablesRelative(null, null, null, null)
+            if (Build.VERSION.SDK_INT >= 30) stateDescription = if (show) "Connection not secure" else null
+        }
+
+    override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
+        super.onInitializeAccessibilityNodeInfo(info)
+        if (Build.VERSION.SDK_INT < 30 && connectionWarning) info.hintText = "Connection not secure"
+    }
 
     private var completionStart = -1      // where the completion starts; it runs to the end
     private var changing = false          // this field is changing its own text
@@ -43,6 +101,7 @@ internal class AddressField(context: Context) : EditText(context) {
                 grew = count > 0 && start + count == s.length && (count > before || hadSelection)
             }
             override fun afterTextChanged(s: Editable) {
+                updateWarning()
                 if (changing || !grew) return
                 grew = false
                 val typed = s.toString()

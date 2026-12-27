@@ -92,11 +92,13 @@ object Ui {
         }
     }
 
-    fun nextOpening(c: Context, whenOpen: java.time.LocalDateTime): String {
+    fun nextOpening(c: Context, whenOpen: java.time.LocalDateTime) = "Next open ${openingTime(c, whenOpen)}."
+
+    fun openingTime(c: Context, whenOpen: java.time.LocalDateTime): String {
         val locale = c.resources.configuration.locales[0]
         val day = whenOpen.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", locale))
         val time = TimeWindow.format(whenOpen.toLocalTime(), locale, android.text.format.DateFormat.is24HourFormat(c))
-        return "Next open $day at $time."
+        return "$day at $time"
     }
 
     fun rounded(c: Context, fill: Int, radius: Int = 12, stroke: Int? = null) = GradientDrawable().apply {
@@ -130,17 +132,40 @@ object Ui {
         return shown
     }
 
-    /**
-     * A ScrollView no taller than [fraction] of the height it's offered: a panel pinned beside a
-     * list that grows with large text can scroll itself instead of pushing the list off-screen.
-     */
+    /** Keep the new-tab card compact while letting the entire passage and its links scroll together. */
     @android.annotation.SuppressLint("ViewConstructor")   // made in code, never from a layout file
-    class CappedScrollView(c: Context, private val fraction: Float) : android.widget.ScrollView(c) {
+    class VerseScrollView(c: Context, v: Verse, open: (String) -> Unit, private var restoreY: Int = 0) : android.widget.ScrollView(c) {
+        private val passage = TextView(c)
+        private val card = Ui.verse(c, v, notice = open, passage = passage, onLink = open, pin = passagePin(c, v))
+
+        init {
+            // Clip the scrolling text at the padding so the next line never peeks through.
+            setPadding(0, dp(c, 10), 0, dp(c, 10))
+            card.setPadding(dp(c, 16), 0, dp(c, 16), 0)
+            addView(card)
+        }
+
+        override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
+            super.onLayout(changed, l, t, r, b)
+            if (restoreY > 0) {
+                scrollTo(0, restoreY)
+                restoreY = 0
+            }
+        }
+
         override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
             val size = MeasureSpec.getSize(heightMeasureSpec)
             val capped = if (MeasureSpec.getMode(heightMeasureSpec) == MeasureSpec.UNSPECIFIED || size == 0) heightMeasureSpec
-                else MeasureSpec.makeMeasureSpec((size * fraction).toInt(), MeasureSpec.AT_MOST)
+                else MeasureSpec.makeMeasureSpec(size / 2, MeasureSpec.AT_MOST)
             super.onMeasure(widthMeasureSpec, capped)
+            // Only the reference row and the first three wrapped lines size the preview.
+            // The full passage and reader links stay in the scrollable child.
+            if (passage.maxLines == 1) return
+            val layout = passage.layout ?: return
+            val referenceHeight = card.getChildAt(0).measuredHeight
+            val preview = passage.compoundPaddingTop + layout.getLineTop(minOf(3, layout.lineCount))
+            val compact = paddingTop + referenceHeight + preview + paddingBottom
+            setMeasuredDimension(measuredWidth, minOf(measuredHeight, compact))
         }
     }
 
@@ -193,6 +218,18 @@ object Ui {
         setOnClickListener { onClick() }
     }
 
+    /** The same untinted doorway in the page menu and the tab switcher. */
+    fun newTabButton(c: Context, create: () -> Unit) = button(c, "New tab", onClick = create).apply {
+        minWidth = 0
+        minimumWidth = 0
+        leadingIcon(c, this, R.drawable.ic_app, null)
+        textSize = 15f
+        setTextColor(BLUE)
+        setTypeface(typeface, Typeface.BOLD)
+        background = rounded(c, SAND, radius = 14, stroke = LINE.takeIf { black })
+        setPadding(dp(c, 14), dp(c, 4), dp(c, 14), dp(c, 4))
+    }
+
     /** Center the artwork within the available space, including a wide navigation button or an inset menu. */
     fun iconButton(c: Context, icon: Int, description: String, fill: Int = SAND, onClick: (View) -> Unit) = ImageButton(c).apply {
         contentDescription = description
@@ -205,6 +242,23 @@ object Ui {
         minimumHeight = dp(c, 48)
         setPadding(0, 0, 0, 0)
         setOnClickListener(onClick)
+    }
+
+    private fun passagePin(c: Context, v: Verse): ImageButton {
+        fun ImageButton.drawPin(pinned: Boolean) {
+            isSelected = pinned
+            contentDescription = if (pinned) "Unpin passage" else "Pin passage"
+            imageTintList = ColorStateList.valueOf(if (pinned) PAPER else BLUE)
+            val circle = rounded(c, if (pinned) BLUE else SAND, radius = 24, stroke = BLUE)
+            background = pressable(android.graphics.drawable.InsetDrawable(circle, dp(c, 6)))
+        }
+        return iconButton(c, R.drawable.ic_pin, "Pin passage") { button ->
+            val pin = !c.isPinned(v)
+            c.pinPassage(v, pin)
+            (button as ImageButton).drawPin(pin)
+            android.widget.Toast.makeText(c, if (pin) "Passage pinned on new tabs" else "Passage unpinned",
+                android.widget.Toast.LENGTH_SHORT).show()
+        }.apply { drawPin(c.isPinned(v)) }
     }
 
     /**
@@ -275,8 +329,8 @@ object Ui {
         }, open)
 
     /**
-     * A verse: the reference in blue (tap to fold), then the text, at most five lines, ending in
-     * "…" when longer. Folded, only its first line shows. Open or folded is remembered for all
+     * Tap the blue reference to switch between the full verse and its first line.
+     * Open or folded is remembered for all
      * verses, and they start open. [onLink] (if given) opens the full passage in a reader.
      * With [previewFrom], a reminder shows one whole sentence from there (wrapping as far as it
      * needs) above the reference, in italics whether the card is open or not. Tapping the reference
@@ -289,7 +343,9 @@ object Ui {
      */
     fun verse(
         c: Context, v: Verse, previewFrom: String? = null, notice: ((String) -> Unit)? = null,
-        excerpt: String? = null, quotedRef: String? = null, onLink: ((String) -> Unit)? = null,
+        excerpt: String? = null, quotedRef: String? = null, passage: TextView = TextView(c),
+        pin: View? = null,
+        onLink: ((String) -> Unit)? = null,
     ): LinearLayout {
         val prefs = prefs(c)
         val open = previewFrom == null && prefs.getBoolean("verses-open", true)
@@ -301,14 +357,12 @@ object Ui {
             v.text.startsWith(preview) -> v.text.substring(preview.length).trim()
             else -> v.text
         }
-        val text = TextView(c).apply {
+        val text = passage.apply {
             this.text = rest
             textSize = 16f
             setTextColor(INK)
             setLineSpacing(0f, 1.15f)
             typeface = Typeface.SERIF
-            ellipsize = TextUtils.TruncateAt.END
-            maxLines = if (previewFrom != null) Int.MAX_VALUE else if (open) 5 else 1
         }
         val reader = v.readLink?.takeIf { onLink != null }
         val officialReader = reader != null && android.net.Uri.parse(reader).host in setOf("read.csbible.com", "read.lsbible.org")
@@ -323,13 +377,14 @@ object Ui {
             isFocusable = true
             setOnClickListener { onLink?.invoke(url) }
         }
-        val links = buildList {
+        val links = buildList<View> {
             reader?.let { url ->
                 val host = android.net.Uri.parse(url).host ?: "its reader"
                 val label = if (host == "read.csbible.com") "Read from the first verse at $host" else "Read at $host"
                 add(linkLine(label, url))
             }
             if (onLink != null && !blbInPermissions) add(linkLine("Read it all on Blue Letter Bible", v.link))
+            if (pin != null && isNotEmpty()) this[0] = endOfLine(c, first(), pin)
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -337,7 +392,7 @@ object Ui {
             addView(text)
             links.forEach { addView(it) }
         }
-        // The body stays visible when folded (its first line); the heading only switches 5 lines / 1 line.
+        // The new-tab body stays visible when folded so it can show the first line.
         val name = v.ref + " (" + v.translation + ")"
         val box = fold(c, name, body, open = true, titleColor = BLUE)
         val head = box.getChildAt(0) as TextView
@@ -356,8 +411,10 @@ object Ui {
             val ref = if (o || shortRef == null) v.ref else shortRef
             showFold(head, ref + " (" + v.translation + ")", o,
                 spoken = "$ref, ${v.translation}, ${if (o) "expanded; tap to collapse" else "collapsed; tap to expand"}")
-            if (previewFrom == null) text.maxLines = if (o) 5 else 1
-            else body.visibility = if (o && (rest.isNotEmpty() || links.isNotEmpty())) View.VISIBLE else View.GONE
+            if (previewFrom == null) {
+                text.maxLines = if (o) Int.MAX_VALUE else 1
+                text.ellipsize = if (o) null else TextUtils.TruncateAt.END
+            } else body.visibility = if (o && (rest.isNotEmpty() || links.isNotEmpty())) View.VISIBLE else View.GONE
             links.forEach { it.visibility = if (o) View.VISIBLE else View.GONE }
         }
         var isOpen = open
@@ -517,40 +574,4 @@ class SoftPill(private val label: TextView) : android.graphics.drawable.Drawable
     override fun setColorFilter(colorFilter: android.graphics.ColorFilter?) = Unit
     @Deprecated("Deprecated in Java")
     override fun getOpacity() = android.graphics.PixelFormat.TRANSLUCENT
-}
-
-/**
- * Equal buttons in one row when each can be at least [cellWidth] wide, otherwise two per row.
- * The choice is made while measuring, so nothing is added or removed during layout. Every cell
- * gets the height of the tallest, so the buttons line up.
- */
-class ButtonGrid(c: Context, private val cellWidth: Int, private val gap: Int) : android.view.ViewGroup(c) {
-    private var columns = 1
-    private var cell = 0
-    private var cellHeight = 0
-
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        val shown = (0 until childCount).map(::getChildAt).filter { it.visibility != View.GONE }
-        if (shown.isEmpty()) { setMeasuredDimension(width, 0); return }
-        columns = if (width >= shown.size * cellWidth + (shown.size - 1) * gap) shown.size else minOf(2, shown.size)
-        cell = ((width - (columns - 1) * gap) / columns).coerceAtLeast(0)
-        val exact = MeasureSpec.makeMeasureSpec(cell, MeasureSpec.EXACTLY)
-        shown.forEach { it.measure(exact, MeasureSpec.makeMeasureSpec(0, MeasureSpec.UNSPECIFIED)) }
-        cellHeight = shown.maxOf { it.measuredHeight }
-        shown.forEach { it.measure(exact, MeasureSpec.makeMeasureSpec(cellHeight, MeasureSpec.EXACTLY)) }
-        val rows = (shown.size + columns - 1) / columns
-        setMeasuredDimension(width, rows * cellHeight + (rows - 1) * gap)
-    }
-
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val rtl = layoutDirection == View.LAYOUT_DIRECTION_RTL
-        (0 until childCount).map(::getChildAt).filter { it.visibility != View.GONE }.forEachIndexed { i, child ->
-            val column = i % columns
-            val x = column * (cell + gap)
-            val left = if (rtl) width - x - cell else x
-            val top = (i / columns) * (cellHeight + gap)
-            child.layout(left, top, left + cell, top + cellHeight)
-        }
-    }
 }

@@ -1,9 +1,16 @@
 package com.example.allowlistbrowser
 
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
 import android.graphics.Bitmap
 import android.graphics.Typeface
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.SystemClock
 import android.text.TextUtils
 import android.view.Gravity
@@ -42,7 +49,7 @@ private class TabPreviewFeature<T : Any>(
     private val allowedUrl: (T) -> String?,
     private val open: (T) -> Unit,
 ) : TabPreviews<T> {
-    private data class Shot(val url: String, val bitmap: Bitmap)
+    private data class Shot(val url: String, val bitmap: Bitmap, val taken: Long, val id: String?)
     private class Capture<T>(val tab: T, var valid: Boolean = true)
 
     private val context = views.content.context
@@ -61,16 +68,40 @@ private class TabPreviewFeature<T : Any>(
     private var claimed = false
     private var activeRow: TabPreviews.Row<T>? = null
     private var card: Card? = null
+    private var displayVersion = 0L
+    private val lifetime = PreviewLifetime()
+    private val expire = Runnable { clear() }
+    private val power = context.getSystemService(PowerManager::class.java)
+    private val keyguard = context.getSystemService(KeyguardManager::class.java)
+    private fun unlocked() = power.isInteractive && !keyguard.isKeyguardLocked
+
+    // The device may lock while a different app is in front of the browser.
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.action == Intent.ACTION_SCREEN_OFF) clear()
+        }
+    }
+
+    init {
+        val filter = IntentFilter(Intent.ACTION_SCREEN_OFF)
+        if (Build.VERSION.SDK_INT >= 33) context.registerReceiver(screenOff, filter, Context.RECEIVER_NOT_EXPORTED)
+        else context.registerReceiver(screenOff, filter)
+        TabPreviews.register(this)
+    }
 
     /** The preview card: its title, its picture or note, and where it was laid out (it glides from there). */
-    private class Card(val panel: LinearLayout, val title: TextView, val picture: ImageView, val note: TextView, val top: Int)
+    private class Card(val panel: LinearLayout, val title: TextView, val address: TextView, val picture: ImageView,
+                       val note: TextView, val top: Int, val roomForAddress: Boolean)
 
     override fun rows(rows: List<TabPreviews.Row<T>>) {
         // Redrawn mid-gesture (a tab behind changed its title): carry on with the same tab.
         if (claimed) {
             this.rows = rows
             val tab = activeRow?.tab ?: return
-            rows.firstOrNull { it.tab == tab }?.let { activeRow = it } ?: hideCard()
+            rows.firstOrNull { it.tab == tab }?.let { row ->
+                activeRow = row
+                card?.let { updateCard(it, row) }
+            } ?: hideCard()
             return
         }
         cancelGesture()
@@ -84,7 +115,7 @@ private class TabPreviewFeature<T : Any>(
             claimed = false
             startX = event.x
             startY = event.y
-            val row = rowAt(startY)?.takeIf { coversX(it.openArea, startX) }
+            val row = rowAt(startY)?.takeUnless { overActions(it.actions, startX, startY) }
             if (row != null) {
                 val downTime = event.downTime
                 hold = Runnable {
@@ -176,41 +207,86 @@ private class TabPreviewFeature<T : Any>(
         }
     }
 
-    private fun coversX(view: View, x: Float): Boolean {
-        val screenX = x + position(views.list)[0]
-        val left = position(view)[0]
-        return screenX >= left && screenX < left + view.width
+    /** The right end of the title is a preview target even directly above Close. */
+    private fun overActions(view: View, x: Float, y: Float): Boolean {
+        val list = position(views.list)
+        val buttons = position(view)
+        val dx = x + list[0] - buttons[0]
+        val dy = y + list[1] - buttons[1]
+        return dx >= 0 && dx < view.width && dy >= 0 && dy < view.height
     }
 
     private fun position(v: View) = IntArray(2).also(v::getLocationOnScreen)
     private fun dp(value: Int) = Ui.dp(context, value)
 
-    override fun capture(tab: T, url: String, stillVisible: () -> Boolean) {
-        if (capture != null || !stillVisible()) return
-        val surface = surfaceIn(views.web) ?: return
-        if (!surface.holder.surface.isValid || surface.width < 2 || surface.height < 2) return
-        val scale = minOf(.5f, 360f / surface.width, 640f / surface.height)
-        val bitmap = Bitmap.createBitmap(
-            (surface.width * scale).toInt().coerceAtLeast(1),
-            (surface.height * scale).toInt().coerceAtLeast(1),
-            Bitmap.Config.ARGB_8888,
-        )
+    private fun remember(tab: T, shot: Shot) {
+        shots[tab] = shot
+        if (shots.size > MAX_SHOTS) shots.remove(shots.entries.first().key)
+    }
+
+    override fun capture(tab: T, url: String, savedId: String?,
+                         confirm: ((Boolean) -> Unit) -> Unit, stillVisible: () -> Boolean) {
         val request = Capture(tab)
         capture = request
-        try {
-            PixelCopy.request(surface, bitmap, { result ->
-                capture = null
-                if (request.valid && result == PixelCopy.SUCCESS && stillVisible() && allowedUrl(tab) == url) {
-                    shots[tab] = Shot(url, bitmap)
-                    if (shots.size > MAX_SHOTS) shots.remove(shots.entries.first().key)
-                    activeRow?.takeIf { it.tab == tab }?.let(::show)
-                } else bitmap.recycle()
-            }, handler)
-        } catch (_: IllegalArgumentException) {
-            // The rendering surface can disappear between the validity check and the copy.
-            capture = null
-            bitmap.recycle()
+        fun valid() = capture === request && request.valid && lifetime.visible && unlocked() &&
+            stillVisible() && allowedUrl(tab) == url
+        fun finish() { if (capture === request) capture = null }
+
+        // Gecko's first paint can arrive ahead of the pixels on the Android surface. Give it a
+        // few frames, then retry only a blank or unavailable surface, never a rejected picture.
+        fun schedule(attempt: Int) {
+            if (attempt >= 3) return finish()
+            handler.postDelayed({
+                if (!valid()) return@postDelayed finish()
+                val surface = surfaceIn(views.web)
+                if (surface == null || !surface.holder.surface.isValid || surface.width < 2 || surface.height < 2)
+                    return@postDelayed schedule(attempt + 1)
+                val scale = minOf(.5f, 360f / surface.width, 640f / surface.height)
+                val bitmap = Bitmap.createBitmap(
+                    (surface.width * scale).toInt().coerceAtLeast(1),
+                    (surface.height * scale).toInt().coerceAtLeast(1),
+                    Bitmap.Config.ARGB_8888,
+                )
+                try {
+                    PixelCopy.request(surface, bitmap, { result ->
+                        if (!valid()) {
+                            bitmap.recycle()
+                            finish()
+                        } else if (result != PixelCopy.SUCCESS || blank(bitmap)) {
+                            bitmap.recycle()
+                            schedule(attempt + 1)
+                        } else {
+                            val taken = System.currentTimeMillis()
+                            confirm { approved ->
+                                if (approved && valid()) {
+                                    remember(tab, Shot(url, bitmap, taken, savedId))
+                                    if (savedId != null) SavedPreviews.save(context, savedId, url, bitmap, taken) { removed ->
+                                        shots.values.removeAll { it.taken <= taken && it.id in removed }
+                                    }
+                                    activeRow?.takeIf { it.tab == tab }?.let(::show)
+                                } else bitmap.recycle()
+                                finish()
+                            }
+                        }
+                    }, handler)
+                } catch (_: IllegalArgumentException) {
+                    // The surface disappeared between the validity check and PixelCopy.
+                    bitmap.recycle()
+                    schedule(attempt + 1)
+                }
+            }, 150L shl attempt)
         }
+        schedule(0)
+    }
+
+    private fun blank(bitmap: Bitmap): Boolean {
+        val row = IntArray(bitmap.width)
+        val first = bitmap.getPixel(0, 0)
+        for (y in 0 until bitmap.height step 4) {
+            bitmap.getPixels(row, 0, row.size, 0, y, row.size, 1)
+            if (row.any { it != first }) return false
+        }
+        return true
     }
 
     private fun surfaceIn(view: View): SurfaceView? {
@@ -223,8 +299,6 @@ private class TabPreviewFeature<T : Any>(
 
     private fun show(row: TabPreviews.Row<T>) {
         activeRow = row
-        val url = allowedUrl(row.tab)
-        val image = shots[row.tab]?.takeIf { url != null && it.url == url }?.bitmap
         val margin = dp(16)
         val (barTop, barBottom) = barHeights()
         val switcherTop = position(views.switcher)[1] - position(views.content)[1]
@@ -239,12 +313,33 @@ private class TabPreviewFeature<T : Any>(
             if (width < dp(100) || maxHeight < dp(72)) return
             // One size for every tab: the pictures' shape when there are any, so only the picture changes.
             val pictured = rows.firstNotNullOfOrNull { shots[it.tab]?.bitmap }
-            (TITLE_DP.let(::dp) + (pictured?.let { width * it.height / it.width } ?: dp(92))).coerceAtMost(maxHeight)
+            val fallback = if (rows.any { it.savedId != null }) dp(300) else dp(92)
+            (dp(60) + (pictured?.let { width * it.height / it.width } ?: fallback)).coerceAtMost(maxHeight)
         }
         val center = position(row.view)[1] - position(views.content)[1] + row.view.height / 2
         val top = (center - height / 2).coerceIn(listTop + margin, maxOf(listTop + margin, listBottom - margin - height))
         val shown = current ?: makeCard(width, height, top).also { card = it }
+        updateCard(shown, row)
+        val dy = (top - shown.top).toFloat()
+        if (current == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
+            shown.panel.animate().cancel()
+            shown.panel.translationY = dy
+        } else if (shown.panel.translationY != dy) {
+            shown.panel.animate().translationY(dy).setDuration(GLIDE_MS).setInterpolator(DecelerateInterpolator()).start()
+        }
+    }
+
+    private fun updateCard(shown: Card, row: TabPreviews.Row<T>) {
+        val version = ++displayVersion
+        val url = allowedUrl(row.tab)
+        val image = shots[row.tab]?.takeIf {
+            url != null && it.url == url && PreviewFiles.fresh(it.taken, System.currentTimeMillis())
+        }?.bitmap
         shown.title.text = row.title
+        // A short address distinguishes pages with similar titles. Never add one for a
+        // temporary tab or keep the previous tab's address when a page loses access.
+        shown.address.text = if (url != null) row.address else ""
+        shown.address.visibility = if (shown.roomForAddress && shown.address.length() > 0) View.VISIBLE else View.GONE
         if (image != null) {
             shown.picture.setImageBitmap(image)
             shown.picture.visibility = View.VISIBLE
@@ -254,13 +349,18 @@ private class TabPreviewFeature<T : Any>(
             shown.picture.visibility = View.GONE
             shown.note.text = row.unavailable
             shown.note.visibility = View.VISIBLE
-        }
-        val dy = (top - shown.top).toFloat()
-        if (current == null || !android.animation.ValueAnimator.areAnimatorsEnabled()) {
-            shown.panel.animate().cancel()
-            shown.panel.translationY = dy
-        } else if (shown.panel.translationY != dy) {
-            shown.panel.animate().translationY(dy).setDuration(GLIDE_MS).setInterpolator(DecelerateInterpolator()).start()
+            val id = row.savedId ?: return
+            if (url == null || !unlocked() || !lifetime.visible) return
+            // Decrypt only the picture being requested. A slide, navigation, lock or clear
+            // invalidates the result, even if the user returns to the same address.
+            SavedPreviews.load(context, id, url) { bitmap, taken ->
+                if (version == displayVersion && card === shown && activeRow?.tab == row.tab &&
+                    lifetime.visible && unlocked() && SavedPreviews.enabled(context) &&
+                    allowedUrl(row.tab) == url && PreviewFiles.fresh(taken, System.currentTimeMillis())) {
+                    remember(row.tab, Shot(url, bitmap, taken, id))
+                    updateCard(shown, row)
+                } else bitmap.recycle()
+            }
         }
     }
 
@@ -274,6 +374,22 @@ private class TabPreviewFeature<T : Any>(
             gravity = Gravity.CENTER_VERTICAL
             setPadding(dp(12), 0, dp(12), 0)
         }
+        val address = TextView(context).apply {
+            setTextColor(Ui.GREY)
+            textSize = 13f
+            isSingleLine = true
+            ellipsize = TextUtils.TruncateAt.MIDDLE
+            setPadding(dp(12), 0, dp(12), 0)
+        }
+        val roomForAddress = height >= title.lineHeight + address.lineHeight + dp(64)
+        val header = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
+            gravity = Gravity.CENTER_VERTICAL
+            // Keep the image still when sliding between ordinary and temporary tabs.
+            minimumHeight = if (roomForAddress) title.lineHeight + address.lineHeight + dp(20) else dp(42)
+            addView(title)
+            addView(address)
+        }
         val picture = ImageView(context).apply { scaleType = ImageView.ScaleType.FIT_CENTER }
         val note = TextView(context).apply {
             setTextColor(Ui.GREY)
@@ -286,7 +402,7 @@ private class TabPreviewFeature<T : Any>(
             elevation = dp(14).toFloat()
             clipToOutline = true
             importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO_HIDE_DESCENDANTS
-            addView(title, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, dp(TITLE_DP)))
+            addView(header, LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT))
             addView(FrameLayout(context).apply {
                 setBackgroundColor(Ui.SAND)
                 addView(picture, FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT))
@@ -296,7 +412,7 @@ private class TabPreviewFeature<T : Any>(
         views.content.addView(panel, FrameLayout.LayoutParams(width, height, Gravity.TOP or Gravity.CENTER_HORIZONTAL).apply {
             topMargin = top
         })
-        return Card(panel, title, picture, note, top)
+        return Card(panel, title, address, picture, note, top, roomForAddress)
     }
 
     override fun forget(tab: T) {
@@ -306,6 +422,7 @@ private class TabPreviewFeature<T : Any>(
     }
 
     private fun hideCard() {
+        displayVersion++
         activeRow = null
         card?.panel?.let { it.animate().cancel(); views.content.removeView(it) }
         card = null
@@ -319,16 +436,36 @@ private class TabPreviewFeature<T : Any>(
         for (bar in listOf(views.cancelTop, views.cancelBottom)) bar.visibility = View.GONE
     }
 
+    override fun hide() {
+        if (!lifetime.visible) return
+        lifetime.hide(SystemClock.elapsedRealtime())
+        cancelGesture()
+        capture?.valid = false
+        if (!unlocked()) clear()
+        else if (shots.isNotEmpty()) handler.postDelayed(expire, PreviewLifetime.AWAY_MS)
+    }
+
+    override fun resume() {
+        handler.removeCallbacks(expire)
+        if (!lifetime.returnInTime(SystemClock.elapsedRealtime()) || !unlocked()) clear()
+    }
+
     override fun clear() {
+        handler.removeCallbacks(expire)
         cancelGesture()
         capture?.valid = false
         shots.clear()
     }
 
+    override fun close() {
+        clear()
+        TabPreviews.unregister(this)
+        context.unregisterReceiver(screenOff)
+    }
+
     companion object {
         private const val MIN_HOLD_MS = 500L
         private const val MAX_SHOTS = 8
-        private const val TITLE_DP = 42
         private const val GLIDE_MS = 120L   // the card moving to the next tab's row
     }
 }

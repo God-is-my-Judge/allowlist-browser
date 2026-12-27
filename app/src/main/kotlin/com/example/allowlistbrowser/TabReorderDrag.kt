@@ -70,7 +70,10 @@ internal class TabReorderDrag(private val list: ScrollView) {
     private fun position(d: Drag) {
         list.getLocationOnScreen(location)
         val y = (d.fingerY - location[1]).coerceIn(0f, list.height.toFloat())
-        val inColumn = y + list.scrollY - d.column.top
+        // The menu editor has an introduction and fixed rows above its movable column.
+        val finger = location[1] + y
+        d.column.getLocationOnScreen(location)
+        val inColumn = finger - location[1]
         val first = d.column.getChildAt(0)
         val last = d.column.getChildAt(d.column.childCount - 1)
         val top = (inColumn - d.grabOffset).coerceIn(first.top.toFloat(), (last.bottom - d.row.height).coerceAtLeast(first.top).toFloat())

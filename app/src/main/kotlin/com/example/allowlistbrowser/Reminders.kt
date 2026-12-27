@@ -121,7 +121,7 @@ object Reminders {
             "All are welcome here – to simplify phones, with verses along the way. For believers, we belong to Jesus, " +
                 "look to him, and are rescued by him. Will we ask God to be our life where we are powerless?\n\n" +
                 "Choose the sites you need with your trusted partner. Ask them to set and keep the PIN in " +
-                "Settings & More › Admin.", if (personal) SPIRIT else FREEDOM,
+                "Settings › Admin.", if (personal) SPIRIT else FREEDOM,
             "Tell your trusted partner you’ve installed this browser. Tap OK when you’ve told them.",
             previewText = if (personal) null else FREEDOM_PREVIEW, scriptureLast = !personal)
 
@@ -187,21 +187,21 @@ object Reminders {
                 ENGINE to
                     "Allowlist Browser shows pages with GeckoView, the browser engine Mozilla builds for Android " +
                     "and uses in Firefox. It’s included unmodified. The licence notices, and the source for the " +
-                    "exact engine build in this app, are under Settings & More › About and licences › Engine " +
+                    "exact engine build in this app, are under Settings › About and licences › Engine " +
                     "licences. This app isn’t made by Mozilla and isn’t affiliated with it."),
             detailLink = "If you use GrapheneOS, tap here." to GRAPHENE)
 
     enum class Reading(val key: String, val moment: String, val box: Box) {
         GENERAL("general-access-reading", "When scheduled general access is first enabled",
             Box("During general access", "Other sites can open during the hours you chose.",
-                "Your Block list and each site’s own hours will still apply. Outside general access hours, only your Allowlist opens.",
-                SPIRIT, "You can pause general access in Settings & More.", scriptureLast = true)),
+                "Your Block list, site hours and daily limits still apply. Outside general access hours, only your Allowlist opens.",
+                SPIRIT, "You can pause general access in Settings.", scriptureLast = true)),
         GROUP("time-group-reading", "When time groups are first offered",
             Box("Make time for what matters",
-                "A time group is a weekly schedule you can reuse for sites you allow, sites you block or general access.",
-                "For example, allow a work site only on weekdays or block a site in the evenings. " +
-                    "Without a schedule, a site on your Block list stays blocked all day.",
-                PLANS, "Changing a group updates its hours everywhere you use it.",
+                "A time group can set weekly hours or give selected sites and pages a shared daily limit.",
+                "For example, give two video sites 30 minutes a day between them. If the group also schedules general access, " +
+                    "off-list browsing uses the same minutes. A block without scheduled hours applies all day.",
+                PLANS, "Changing a group updates it everywhere you use it.",
                 previewFrom = "Instead you should say,", scriptureLast = true));
 
         fun applies(list: Settings) = when (this) {
@@ -224,7 +224,7 @@ object Reminders {
 
     /** On the general access screen when Safe Browsing comes on with it (builds that include it). */
     const val SAFE_BROWSING_ON = "Google Safe Browsing is on with general access, to warn before pages Google has " +
-        "reported as deceptive or harmful. It can be changed in Settings & More › Browser › Privacy."
+        "reported as deceptive or harmful. It can be changed in Settings › Browser › Privacy."
 
     /** Ticked by the trusted partner before general access is set, and when the list opens with it set. */
     const val GENERAL_ACCESS_CONFIRM =
@@ -233,7 +233,10 @@ object Reminders {
     /** What general access lets open, for the trusted partner to acknowledge. [list] decides whether anything is blocked. */
     fun generalAccessWarning(list: Settings): String {
         val nothingBlocked = list.blockedSites.isEmpty() && list.blockedPages.isEmpty()
-        return "During general access hours, other sites can open. Active blocks and each site’s own hours still apply." +
+        return "During general access hours, other sites can open. Active blocks, site hours and daily limits still apply." +
+            (list.group(list.generalAccessGroup)?.activeLimit?.let {
+                " Off-list browsing and assigned sites share ${it.minutes} minutes a day."
+            } ?: "") +
             (if (nothingBlocked) " The Block list is empty. Sites with their own hours still follow them." else "") +
             "\n\nOutside those hours, and while general access is paused, only the allowlist opens."
     }
@@ -262,7 +265,7 @@ object Reminders {
             if (afterWait) "Your list is still the starting list." else "Your list uses the starting sites.",
             (if (general != null) "Outside general access hours, only" else "Only") +
                 " the built-in Bible sites and the worship album open. Set up your list with your trusted partner in " +
-                "Settings & More › Allowlist, or import a copy via Backup on that screen.", SPIRIT, TALK)
+                "Settings › Allowlist, or import a copy via Backup on that screen.", SPIRIT, TALK)
         else Box(if (afterWait) "Your list is open" else "Try your list together",
             if (afterWait) "The ${Waiting.HOURS} hours are up. Your chosen sites are ready." else "Your chosen sites are ready.",
             "On your list: ${ListFile.summary(list)}.\n\n" +
@@ -272,7 +275,7 @@ object Reminders {
             val schedule = hours(g).takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
             Box("General access is set", "Most sites can open during “${g.name}”$schedule.",
                 generalAccessWarning(list) + (if (safeBrowsing) "\n\n$SAFE_BROWSING_ON" else ""), "",
-                "For a firm list, choose Allowlist only in Settings & More › Admin › Browser mode.",
+                "For a firm list, choose Allowlist only in Settings › Admin › Browser mode.",
                 confirm = GENERAL_ACCESS_CONFIRM)
         }
         return listOfNotNull(first, warning, walkInTheLight)
@@ -427,16 +430,46 @@ fun Context.ownVerses(): List<Verses.Section>? = ownVersesFile().takeIf { it.isF
 fun Context.setOwnVerses(text: String?) {
     if (text == null) ownVersesFile().delete() else ownVersesFile().writeText(text)
     verseCache = null
+    Ui.prefs(this).edit().remove("verse-turn").remove("verse-pin").remove("verse-day").remove("verse-today").apply()
 }
 
-/** A different verse each time: takes turns through all of them. */
-fun Context.nextVerse(): Verse? {
+internal const val DAILY_VERSE = "daily-verse"
+
+// A list update can move an entry. Never pin the verse that happens to take its old place.
+private val Verse.key get() = "$translation\n$ref\n${text.hashCode()}"
+
+internal fun Context.isPinned(v: Verse) = Ui.prefs(this).getString("verse-pin", null) == v.key
+
+internal fun Context.pinPassage(v: Verse, pin: Boolean) {
+    Ui.prefs(this).edit().putString("verse-pin", if (pin) v.key else null).apply()
+}
+
+/** New tabs alone use this rotation. A pin wins over the local day, then each tab keeps its own passage. */
+internal fun Context.startVerse(previous: Verse?): Verse? {
     val all = verses()
     if (all.isEmpty()) return null
     val prefs = Ui.prefs(this)
-    val i = prefs.getInt("verse-turn", 0)
-    prefs.edit().putInt("verse-turn", (i + 1) % all.size).commit()
-    return all[i % all.size]
+    prefs.getString("verse-pin", null)?.let { key ->
+        all.firstOrNull { it.key == key }?.let { return it }
+        prefs.edit().remove("verse-pin").apply()
+    }
+    val daily = prefs.getBoolean(DAILY_VERSE, false)
+    val today = java.time.LocalDate.now().toEpochDay()
+    val lastDay = prefs.getLong("verse-day", Long.MIN_VALUE)
+    if (daily && today == lastDay) {
+        val key = prefs.getString("verse-today", null)
+        all.firstOrNull { it.key == key }?.let { return it }
+    }
+    // Turning daily mode on while reading keeps this passage for the rest of today.
+    val keep = previous?.takeIf { v -> (!daily || lastDay == Long.MIN_VALUE) && all.any { it === v } }
+    if (!daily && keep != null) return keep
+    val i = prefs.getInt("verse-turn", 0).coerceAtLeast(0) % all.size
+    val chosen = keep ?: all[i]
+    val edit = prefs.edit()
+    if (keep == null) edit.putInt("verse-turn", (i + 1) % all.size)
+    if (daily) edit.putLong("verse-day", today).putString("verse-today", chosen.key)
+    edit.apply()
+    return chosen
 }
 
 /** Now, for the first 48 hours: the phone's time since start, and which start this is. */

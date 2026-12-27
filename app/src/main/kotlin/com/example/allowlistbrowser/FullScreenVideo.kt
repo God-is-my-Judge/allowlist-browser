@@ -31,6 +31,7 @@ internal object FullScreenVideo {
         var playing: Boolean,
         /** The small window's playback buttons and its close button follow this player. */
         val media: () -> org.mozilla.geckoview.MediaSession?,
+        val visibilityChanged: () -> Unit,
         /** The window is laid out: the browser lets go of the page, for the window to show it. */
         val handOver: () -> Unit,
         /**
@@ -42,6 +43,11 @@ internal object FullScreenVideo {
         /** The window turned the screen sideways for the video: the browser turns back as it closes. */
         /** The black bars its picture carries, as a share of its height ([VideoWindow]); 0 until the page says. */
         var bars = 0.0
+        var visible = false
+            set(value) {
+                field = value
+                visibilityChanged()
+            }
         var turned = false
         var window: WeakReference<VideoActivity>? = null
         fun window(): VideoActivity? = window?.get()

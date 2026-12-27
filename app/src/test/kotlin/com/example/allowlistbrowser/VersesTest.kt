@@ -6,6 +6,15 @@ import org.junit.Test
 import java.io.File
 
 class VersesTest {
+    @Test fun eachTranslationHasItsOwnEditableNoticeLine() {
+        val sections = Verses.parseMarkdown("## ABC\n### John 1:5\nLight\n## XYZ\nNotice: © Second\n### John 1:1\nWord")
+        val exported = Verses.toMarkdown(sections)
+        assertEquals(listOf("Notice:", "Notice: © Second"), exported.lines().filter { it.startsWith("Notice:") })
+        val edited = Verses.parseMarkdown(exported.replace("Notice:\n", "Notice: © First. Used with permission.\n"))
+        assertEquals(listOf("© First. Used with permission.", "© Second"), edited.map { it.verses.single().notice })
+        assertEquals(edited, Verses.parseMarkdown(Verses.toMarkdown(edited)))
+    }
+
     @Test fun parsing() {
         val v = Verses.parse("# note\n\nJohn 3:16\nFor God loved\nthe world\n\nPsalm 27:4\n\n# trailing\n")
         assertEquals(listOf(Verse("John 3:16", "For God loved the world")), v)

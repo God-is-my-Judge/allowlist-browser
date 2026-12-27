@@ -61,7 +61,21 @@ object AddressText {
     /** [s] if it fits, else the longest end of it that fits, starting with "…" (keeps the ".com/…"). */
     private fun cutStart(s: String, fits: (String) -> Boolean): String {
         if (fits(s)) return s
-        for (n in s.length - 1 downTo 1) if (fits(CUT + s.takeLast(n))) return CUT + s.takeLast(n)
+        // Keep the red scheme on long subdomains when there is room for a recognizable host.
+        // In a very narrow bar the warning icon stays, and the host gets the available space.
+        val rest = s.removePrefix("http://")
+        var prefix = CUT
+        if (rest != s) {
+            val host = rest.substringBefore('/').substringBefore(':')
+            val site = WholeSite.of(host)
+            if (site != null && host.endsWith(".$site") && fits("http://$CUT$site" + rest.drop(host.length))) {
+                prefix = "http://$CUT"
+            } else if (fits(rest)) return rest
+        }
+        for (n in rest.length - 1 downTo 1) {
+            val candidate = prefix + rest.takeLast(n)
+            if (fits(candidate)) return candidate
+        }
         return CUT
     }
 }

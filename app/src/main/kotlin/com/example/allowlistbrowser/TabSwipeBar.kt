@@ -19,7 +19,7 @@ import kotlin.math.abs
 @android.annotation.SuppressLint("ViewConstructor") // Constructed with the browser's views, never inflated.
 internal class TabSwipeBar<T : Any>(
     private val field: EditText,
-    private val tabs: List<T>,
+    private val tabs: () -> List<T>,
     private val current: () -> T?,
     private val atBottom: () -> Boolean,
     private val startPage: () -> Boolean,
@@ -29,6 +29,8 @@ internal class TabSwipeBar<T : Any>(
     private val cue = SwipeCue(field)
     private val padding = Ui.dp(context, 6)
     private val pagePadding = padding + Ui.dp(context, 8)
+    private var swipeEnabled = true
+    private var reversed = false
     private val grip = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Ui.LINE
         strokeWidth = Ui.dp(context, 2).toFloat()
@@ -43,12 +45,16 @@ internal class TabSwipeBar<T : Any>(
     /** Reserve the extra strip in the toolbar so a swipe can't also turn a page or move a slider. */
     fun place() {
         cancelGesture()
-        if (atBottom()) setPadding(padding, pagePadding, padding, padding)
+        swipeEnabled = Ui.prefs(context).getBoolean(TabSwipe.ENABLED, true)
+        reversed = Ui.prefs(context).getBoolean(TabSwipe.REVERSED, false)
+        if (!swipeEnabled) setPadding(padding, padding, padding, padding)
+        else if (atBottom()) setPadding(padding, pagePadding, padding, padding)
         else setPadding(padding, padding, padding, pagePadding)
     }
 
     override fun dispatchDraw(canvas: Canvas) {
         super.dispatchDraw(canvas)
+        if (!swipeEnabled) return
         val center = width / 2f
         val half = minOf(Ui.dp(context, 56).toFloat(), field.width * .35f)
         val y = if (atBottom()) paddingTop / 2f else height - paddingBottom / 2f
@@ -72,13 +78,15 @@ internal class TabSwipeBar<T : Any>(
     private fun canSwipe() = canSwipeAddress(field.hasFocus(), startPage(), field.text.isEmpty())
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        if (!swipeEnabled) return super.dispatchTouchEvent(event)
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 clearCue()
-                index = current()?.let(tabs::indexOf) ?: -1
-                count = tabs.size
+                val visible = tabs()
+                index = current()?.let(visible::indexOf) ?: -1
+                count = visible.size
                 safe = safeStart(event)
-                swipe.start(event.x, event.y, enabled = index >= 0 && canSwipe() &&
+                swipe.start(event.x, event.y, reversed = reversed, enabled = index >= 0 && canSwipe() &&
                     event.getToolType(0) == MotionEvent.TOOL_TYPE_FINGER)
             }
             MotionEvent.ACTION_CANCEL, MotionEvent.ACTION_POINTER_DOWN -> cancelGesture()
@@ -104,8 +112,9 @@ internal class TabSwipeBar<T : Any>(
     private fun release(event: MotionEvent) {
         val offset = swipe.finish(event.x, event.y)
         clearCue()
-        if (offset == 0 || !canSwipe() || tabs.size != count || tabs.getOrNull(index) !== current()) return
-        val target = tabs.getOrNull(index + offset)
+        val visible = tabs()
+        if (offset == 0 || !canSwipe() || visible.size != count || visible.getOrNull(index) !== current()) return
+        val target = visible.getOrNull(index + offset)
         if (target != null) {
             select(target)
             performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
@@ -136,7 +145,7 @@ internal class TabSwipeBar<T : Any>(
         // Never put the preview text into the editable address or its selection.
         canvas.save()
         canvas.translate(field.left.toFloat(), field.top.toFloat())
-        cue.draw(canvas)
+        cue.draw(canvas, reversed)
         canvas.restore()
         return false
     }
@@ -181,7 +190,7 @@ private class SwipeCue(private val field: EditText) {
         return true
     }
 
-    fun draw(canvas: Canvas) {
+    fun draw(canvas: Canvas, reversed: Boolean) {
         val w = field.width.toFloat()
         val h = field.height.toFloat()
         if (w <= 0 || h <= 0) return
@@ -191,8 +200,8 @@ private class SwipeCue(private val field: EditText) {
         paint.color = Ui.SAND
         canvas.drawRoundRect(0f, 0f, w, h, radius, radius, paint)
         canvas.save()
-        // The arrow and color trail follow the finger. A left drag pulls in the next row.
-        val draggingLeft = progress > 0
+        // The arrow and color trail follow the finger in both directions.
+        val draggingLeft = (progress > 0) != reversed
         if (draggingLeft) canvas.scale(-1f, 1f, w / 2, h / 2)
         if (available && spectrum != null) {
             // The brightest part follows the finger. The tail fades toward the starting side.

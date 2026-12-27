@@ -1,0 +1,19 @@
+/* Keep the video, captions and gesture surface in place. Hidden actions must not catch taps. */
+html[data-allowlist-quiet-short] :is(
+  ytm-app #header-bar,
+  ytm-mobile-topbar-renderer,
+  ytm-app yt-top-bar-view-model,
+  shorts-video ytm-reel-player-overlay-renderer,
+  shorts-video yt-mweb-shorts-player-controls,
+  shorts-video #sticker-layer,
+  ytd-shorts .player-controls,
+  ytd-shorts .ytdReelVideoRendererPlayerControls,
+  ytd-shorts #scrubber,
+  ytd-shorts #experiment-overlay,
+  ytd-shorts #sticker-layer,
+  ytd-shorts .navigation-container,
+  ytd-app #masthead-container,
+  ytd-app ytd-mini-guide-renderer
+) {
+  display: none !important;
+}

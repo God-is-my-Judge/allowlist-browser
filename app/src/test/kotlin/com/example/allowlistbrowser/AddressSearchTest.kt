@@ -17,6 +17,9 @@ class AddressSearchTest {
     @Test fun savedChoicesSurviveTheNewOrder() {
         assertEquals(AddressSearch.DUCKDUCKGO, AddressSearch.from("DUCKDUCKGO"))
         assertEquals(AddressSearch.BRAVE, AddressSearch.from("BRAVE"))
-        assertEquals(AddressSearch.OFF, AddressSearch.from(null))
+        assertEquals(AddressSearch.BRAVE, AddressSearch.from(null))
+        assertEquals(AddressSearch.OFF, AddressSearch.from("OFF"))
+        assertEquals(AddressSearch.OFF, AddressSearch.from("unknown"))
+        assertEquals("psalm 23", AddressSearch.from("OFF").destination("psalm 23", generalOpen = true))
     }
 }

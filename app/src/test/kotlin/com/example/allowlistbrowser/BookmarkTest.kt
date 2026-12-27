@@ -47,7 +47,7 @@ class BookmarkTest {
             assertEquals(emptyList<Bookmark>(), store.bookmarks())
             store.saveBookmarks(listOf(Bookmark("https://a.org/", "A")))
             assertEquals("A", Store(dir).bookmarks().single().title)
-            store.saveTabs(List(30) { "https://a.org/$it" } + "https://b.org/\nevil")
+            store.saveTabs(List(Store.MAX_TABS + 1) { "https://a.org/$it" } + "https://b.org/\nevil")
             assertEquals(Store.MAX_TABS, store.tabs().size)
             assertEquals("https://a.org/0", store.tabs().first())
             File(dir, "bookmarks.txt").writeText("\u0000\u0001garbage")

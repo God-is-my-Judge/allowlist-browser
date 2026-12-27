@@ -1,5 +1,7 @@
 package com.example.allowlistbrowser
 
+import java.time.Instant
+
 /**
  * Everything the PIN protects: the list and the switches. Plain Kotlin, unit-tested.
  *
@@ -57,6 +59,10 @@ data class Settings(
     /** Entries with known insertion order, newest first. Older files have no mixed order. */
     val recentAllowed: List<String> = emptyList(),
     val recentBlocked: List<String> = emptyList(),
+    val youtubeFocus: Boolean = false,
+    /** One-time blocks are independent of weekly blocks, including ones for the same address. */
+    val blockUntil: Map<Pages.Page, Instant> = emptyMap(),
+    val siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
 ) {
     fun sitesList() = Allowlist(sites)
     fun alsoAllowList() = Allowlist(alsoAllow)
@@ -66,37 +72,80 @@ data class Settings(
     fun policy(
         pause: GeneralAccessPause = GeneralAccessPause.None,
         zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+        limits: DailyLimits? = null,
         now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now(zone) },
     ): Policy =
         Policy(
             sites = sitesList(), resourcesToo = alsoAllowList(), blockOtherSites = blockOtherSites, pages = pagesList(),
             scoped = liveExtras().map { (owner, hosts) -> ownerTest(owner) to Allowlist(hosts) }, captcha = captcha,
             blockedSites = Allowlist(permanentBlockedSites()), blockedPages = Pages(permanentBlockedPages()),
-            timed = timedEntries(hours), now = now, timedBlocks = timedEntries(blockHours),
-            generalAccess = group(generalAccessGroup), pause = pause,
+            timed = timedAllows(), now = now, timedBlocks = timedEntries(blockHours, Pages.Page::readBlock),
+            blockUntil = blockUntil, siteBlockUntil = siteBlockUntil,
+            generalAccess = group(generalAccessGroup), pause = pause, limits = limits,
+            youtubeFocus = youtubeFocus,
         )
 
     fun group(name: String?) = timeGroups.firstOrNull { it.name == name }
+    internal fun timedAllows() = timedEntries(hours)
 
-    private fun timedEntries(assignments: Map<String, String>): List<TimedEntries> {
+    private fun timedEntries(
+        assignments: Map<String, String>, page: (String) -> Pages.Page? = Pages.Page::parse,
+    ): List<TimedEntries> {
         val byGroup = assignments.entries.groupBy({ it.value }, { it.key })
         return timeGroups.mapNotNull { group ->
             val entries = byGroup[group.name] ?: return@mapNotNull null
             TimedEntries(group, Allowlist(entries.mapNotNull(Allowlist.Entry::parse)),
-                Pages(entries.mapNotNull(Pages.Page::parse)))
+                Pages(entries.mapNotNull(page)))
         }
     }
 
     /** Path blocks need per-address part checks. Schedules also need a fresh answer for the clock. */
     fun needsFreshDecisions() = hasSchedules() || blockedPages.isNotEmpty()
 
-    fun hasSchedules() = hours.isNotEmpty() || blockHours.isNotEmpty() || generalAccessGroup != null
+    fun hasSchedules() = hours.isNotEmpty() || blockHours.isNotEmpty() || generalAccessGroup != null ||
+        blockUntil.isNotEmpty() || siteBlockUntil.isNotEmpty()
+
+    internal fun temporaryBlocks() = buildMap<Request, Instant> {
+        for ((site, until) in siteBlockUntil) put(Request.Site(site), until)
+        for ((page, until) in blockUntil) put(Request.Page(page), until)
+    }
+
+    /** Keep both lists and any weekly block intact. Never shorten a previously saved pause. */
+    internal fun withTemporaryBlock(r: Request, until: Instant): Settings {
+        if (temporaryBlocks()[r]?.let { it >= until } == true) return this
+        return when (r) {
+            is Request.Site -> copy(siteBlockUntil = siteBlockUntil + (r.entry to until))
+            is Request.Page -> {
+                require(r.page in pages || Pages.Page.currentForBlock(r.page.url) == r.page)
+                copy(blockUntil = blockUntil + (r.page to until))
+            }
+            is Request.Extra -> this
+        }
+    }
+
+    internal fun withoutTemporaryBlock(r: Request): Settings = when (r) {
+        is Request.Site -> copy(siteBlockUntil = siteBlockUntil - r.entry)
+        is Request.Page -> copy(blockUntil = blockUntil - r.page)
+        is Request.Extra -> this
+    }
+
+    fun withoutExpiredBlocks(at: Instant = Instant.now()): Settings {
+        if (blockUntil.values.none { it <= at } && siteBlockUntil.values.none { it <= at } &&
+            timeGroups.none { it.pause?.activeAt(at) == false }) return this
+        return copy(
+            blockUntil = blockUntil.filterValues { it > at },
+            siteBlockUntil = siteBlockUntil.filterValues { it > at },
+            timeGroups = timeGroups.map {
+                if (it.pause?.activeAt(at) == false) it.copy(pause = null) else it
+            },
+        )
+    }
 
     fun permanentBlockedSites() = blockedSites.filter { show(it) !in blockHours }
     private fun permanentBlockedPages() = blockedPages.filter { it.url !in blockHours }
 
     fun scheduledBlockedSites() = groupSites(blockedSites, blockHours)
-    fun scheduledAllowedSites() = groupSites(sites, hours)
+    fun scheduledAllowedSites() = groupSites(sites, hours).filter { it.first.windows.isNotEmpty() || it.first.pause != null }
 
     private fun groupSites(entries: List<Allowlist.Entry>, assignments: Map<String, String>): List<Pair<TimeGroup, List<Allowlist.Entry>>> =
         entries.groupBy { assignments[show(it)] }.mapNotNull { (name, entries) ->
@@ -105,10 +154,13 @@ data class Settings(
 
     fun usesGroup(name: String) = generalAccessGroup == name || name in hours.values || name in blockHours.values
 
+    fun withGroupPause(group: TimeGroup, pause: GroupPause?) =
+        copy(timeGroups = timeGroups.map { if (it == group) it.copy(pause = pause) else it })
+
     fun replacingGroup(old: TimeGroup?, new: TimeGroup): Settings {
         if (old == null) return copy(timeGroups = timeGroups + new)
         fun rename(name: String) = if (name == old.name) new.name else name
-        return copy(timeGroups = timeGroups.map { if (it == old) new else it },
+        return copy(timeGroups = timeGroups.map { if (it == old) new.copy(pause = old.pause) else it },
             hours = hours.mapValues { (_, name) -> rename(name) },
             blockHours = blockHours.mapValues { (_, name) -> rename(name) },
             generalAccessGroup = generalAccessGroup?.let(::rename))
@@ -117,12 +169,45 @@ data class Settings(
     fun assigning(owner: String, group: TimeGroup?): Settings =
         copy(hours = if (group == null) hours - owner else hours + (owner to group.name))
 
+    fun editingGroup(old: TimeGroup?, edited: TimeGroup, members: Set<String>): Settings {
+        val changed = replacingGroup(old, edited)
+        val others = changed.hours.filterValues { it != edited.name }
+        return changed.copy(hours = others + members.associateWith { edited.name })
+    }
+
     fun assigningBlock(r: Request, group: TimeGroup?): Settings =
         copy(blockHours = if (group == null) blockHours - r.listKey else blockHours + (r.listKey to group.name))
 
     fun allowedEntries(): List<Request> = sites.map { Request.Site(it) } + pages.map { Request.Page(it) }
 
+    /** Merge only selected allowlist entries. The source's access rules never replace local rules here. */
+    fun addingFrom(other: Settings, selected: Set<String>): Settings {
+        val add = other.allowedEntries().filter { it.listKey in selected && !covers(it) && !explicitlyBlocks(it) }
+        return copy(sites = (sites + add.filterIsInstance<Request.Site>().map { it.entry }).distinct(),
+            pages = (pages + add.filterIsInstance<Request.Page>().map { it.page }).distinct())
+    }
+
     fun blockedEntries(): List<Request> = blockedSites.map { Request.Site(it) } + blockedPages.map { Request.Page(it) }
+
+    /** Taking an entry off the list must not open a way around its limit through another rule. */
+    fun canRemoveWithoutPin(r: Request): Boolean {
+        if (!userMayRemove) return false
+        val group = group(hours[r.listKey]) ?: return true
+        if (group.pause != null) return false
+        if (group.activeLimit == null) return true
+        if (generalAccessGroup != null) return false
+        return when (r) {
+            is Request.Site -> {
+                val scope = Allowlist(listOf(r.entry))
+                sites.none { it != r.entry && (scope.allowsHost(it.host) || Allowlist(listOf(it)).allowsHost(r.entry.host)) } &&
+                    pages.none { scope.allowsHost(it.host) }
+            }
+            is Request.Page -> !sitesList().allowsHost(r.page.host) && pages.none { other ->
+                other != r.page && (Pages(listOf(other)).allows(r.page.url) || Pages(listOf(r.page)).allows(other.url))
+            }
+            is Request.Extra -> false
+        }
+    }
 
     fun withoutAllow(r: Request): Settings = when (r) {
         is Request.Site -> copy(sites = sites - r.entry)
@@ -132,8 +217,8 @@ data class Settings(
 
     fun withBlock(r: Request, move: Boolean = true): Settings {
         val added = when (r) {
-            is Request.Site -> copy(blockedSites = (blockedSites + r.entry).distinct())
-            is Request.Page -> copy(blockedPages = (blockedPages + r.page).distinct())
+            is Request.Site -> copy(blockedSites = (blockedSites + r.entry).distinct(), siteBlockUntil = siteBlockUntil - r.entry)
+            is Request.Page -> copy(blockedPages = (blockedPages + r.page).distinct(), blockUntil = blockUntil - r.page)
             is Request.Extra -> return this
         }.assigningBlock(r, null)
         return if (move) added.withoutAllow(r) else added
@@ -165,22 +250,27 @@ data class Settings(
     /** During the first wait, a pending list can deny a starting entry but cannot open one. */
     fun withPendingBlocks(pending: Settings?): Settings = if (pending == null) this else copy(
         blockedSites = pending.blockedSites, blockedPages = pending.blockedPages, blockHours = pending.blockHours,
+        blockUntil = pending.blockUntil, siteBlockUntil = pending.siteBlockUntil,
         timeGroups = pending.timeGroups.filter { it.name in pending.blockHours.values },
     )
 
-    fun accessStatus(pause: GeneralAccessPause, at: java.time.ZonedDateTime = java.time.ZonedDateTime.now()): String =
+    fun accessStatus(
+        pause: GeneralAccessPause, at: java.time.ZonedDateTime = java.time.ZonedDateTime.now(), limits: DailyLimits? = null,
+    ): String =
         when {
             generalAccessGroup == null -> "Allowlist only"
-            pause.activeAt(at.toInstant()) -> "Allowlist only · general access paused"
+            pause.activeAt(at.toInstant()) || group(generalAccessGroup)?.pausedAt(at) == true ->
+                "Allowlist only · general access paused"
+            limits?.generalReached(at.toLocalDate()) == true -> "Allowlist only · daily limit reached"
             group(generalAccessGroup)?.isOpen(at.toLocalDateTime()) == true -> "General access · $generalAccessGroup"
             else -> "Allowlist only · outside scheduled hours"
         }
 
+    private fun Allowlist.Entry.covers(target: Allowlist.Entry) =
+        (target.host == host || subdomains && target.host.endsWith(".$host")) && (!target.subdomains || subdomains)
+
     fun explicitlyBlocks(r: Request): Boolean = when (r) {
-        is Request.Site -> permanentBlockedSites().any {
-            (r.entry.host == it.host || it.subdomains && r.entry.host.endsWith(".${it.host}")) &&
-                (!r.entry.subdomains || it.subdomains)
-        }
+        is Request.Site -> permanentBlockedSites().any { it.covers(r.entry) }
         is Request.Page -> Allowlist.parseAddress(r.page.url)?.let {
             Allowlist(permanentBlockedSites()).allows(it) || Pages(permanentBlockedPages()).restricts(it)
         } == true
@@ -189,6 +279,44 @@ data class Settings(
 
     /** Used to block an address covered by a broader rule, even outside its group hours. */
     fun listsAddress(url: String) = sitesList().allows(url) || pagesList().allows(url)
+
+    /** A site includes its subdomains. A host always keeps every label, including www.
+     * If the site boundary is unclear, offer only the exact host. */
+    internal fun currentBlockTargets(host: String?): List<Request.Site> {
+        val exact = host?.let(Allowlist::normalizeHost) ?: return emptyList()
+        val site = WholeSite.of(exact)?.let { Request.Site(Allowlist.Entry(it, subdomains = true)) }
+        return listOfNotNull(site, Request.Site(Allowlist.Entry(exact))).filterNot { target ->
+            explicitlyBlocks(target) || siteBlockUntil.keys.any { it.covers(target.entry) }
+        }
+    }
+
+    /** Pass only the block target to Settings. An existing item rule may be needed to
+     * find the right schedule, but never copy arbitrary query data or fragments. */
+    internal fun pageForBlocking(url: String): String? {
+        val target = Pages.Page.currentForBlock(url) ?: return null
+        val item = pages.firstOrNull { it.query.isNotEmpty() && Pages(listOf(it)).allows(url) }
+        return (item ?: target).url.takeIf { it.length <= 8192 }
+    }
+
+    internal fun overlapsAllowlist(target: Request): Boolean = when (target) {
+        is Request.Site -> {
+            val scope = Allowlist(listOf(target.entry))
+            sitesList().allowsHost(target.name) || sites.any { scope.allowsHost(it.host) } ||
+                pages.any { scope.allowsHost(it.host) }
+        }
+        is Request.Page -> {
+            val scope = Pages(listOf(target.page))
+            listsAddress(target.page.url) || pages.any { page ->
+                if (page.host != target.page.host) return@any false
+                if (Allowlist.parseAddress(page.url)?.let(scope::restricts) == true) return@any true
+                // Two selectors can overlap without either containing the other, e.g. id=1 and part=2.
+                if (page.query.isEmpty() || target.page.query.isEmpty()) return@any false
+                val combined = Allowlist.parseAddress(page.url + "&" + target.page.query) ?: return@any false
+                scope.restricts(combined) && Pages(listOf(page)).allows(combined)
+            }
+        }
+        is Request.Extra -> false
+    }
 
     fun blockTarget(input: String, requireAllowed: Boolean = true): Request? {
         // A page is blocked whatever follows "?" in it, unless that names the item ([Pages.Page.parseForBlock]).
@@ -236,6 +364,11 @@ data class Settings(
         val allowed = owners().toHashSet()
         val blocked = blockedEntries().mapTo(HashSet()) { it.listKey }
         if (hours.values.any { it !in names } || !allowed.containsAll(hours.keys)) return "A time group assignment has no matching site, page or group."
+        val limitIds = timeGroups.mapNotNull { it.limit?.id }
+        if (limitIds.distinct().size != limitIds.size) return "Duplicate daily time limit."
+        if (timeGroups.any { it.windows.isEmpty() && (generalAccessGroup == it.name || it.name in blockHours.values) }) {
+            return "General access and timed blocks need at least one time window."
+        }
         if (generalAccessGroup != null && generalAccessGroup !in names) return "Choose a time group for general access."
         if (blockHours.values.any { it !in names } || !blocked.containsAll(blockHours.keys)) {
             return "A timed block has no matching address or time group."
@@ -291,11 +424,31 @@ data class Settings(
         for ((owner, hosts) in liveExtras()) for (e in hosts) append("with ").append(owner).append(' ').append(show(e)).append('\n')
         if (captcha.isNotEmpty()) append("captcha ").append(Captcha.values().filter { it in captcha }.joinToString(" ") { it.key }).append('\n')
         append("load-pictures ").append(loadPictures).append('\n')
+        if (youtubeFocus) append("youtube-focus true\n")
         append("user-may-block ").append(userMayBlock).append('\n')
         for (e in blockedSites) append("block-site ").append(show(e)).append('\n')
         for (p in blockedPages) append("block-page ").append(p.url).append('\n')
-        for (group in timeGroups) for (window in group.windows) {
-            append("time-window ").append(group.name).append('\t').append(window.encode()).append('\n')
+        for ((page, end) in blockUntil) {
+            // An explicit allowlist item can carry a selector that a current-page shortcut strips.
+            // Preserve the exact rule even if its allowlist entry is later removed.
+            val item = page.query.isNotEmpty() && Pages.Page.currentForBlock(page.url) != page
+            append(if (item) "block-item-until " else "block-until ")
+                .append(end.toEpochMilli()).append('\t').append(page.url).append('\n')
+        }
+        for ((site, end) in siteBlockUntil) append("block-site-until ").append(end.toEpochMilli()).append('\t').append(show(site)).append('\n')
+        for (group in timeGroups) {
+            group.pause?.let {
+                append("group-pause ").append(it.until?.toEpochMilli()?.toString() ?: "admin")
+                    .append('\t').append(group.name).append('\n')
+            }
+            for (window in group.windows) {
+                append("time-window ").append(group.name).append('\t').append(window.encode()).append('\n')
+            }
+            group.limit?.let {
+                append(if (it.enabled) "group-limit " else "group-limit-off ")
+                    .append(group.name).append('\t').append(it.minutes).append('\t')
+                    .append(it.warnBefore).append('\t').append(it.id).append('\n')
+            }
         }
         for ((owner, name) in hours) append("during ").append(owner).append('\t').append(name).append('\n')
         generalAccessGroup?.let { append("general-access ").append(it).append('\n') }
@@ -332,10 +485,16 @@ data class Settings(
             val extras = linkedMapOf<String, MutableList<Allowlist.Entry>>()
             val captcha = mutableSetOf<Captcha>()
             var loadPictures = true                  // files from before 0.8 don't have it
+            var youtubeFocus = false
             val windows = linkedMapOf<String, MutableList<TimeWindow>>()
             val hours = linkedMapOf<String, String>()
+            val limits = linkedMapOf<String, DailyLimit>()
+            val legacyLimits = linkedMapOf<String, DailyLimit>()
             val blockedSites = mutableListOf<Allowlist.Entry>()
             val blockedPages = mutableListOf<Pages.Page>()
+            val blockUntil = linkedMapOf<Pages.Page, Instant>()
+            val siteBlockUntil = linkedMapOf<Allowlist.Entry, Instant>()
+            val pauses = linkedMapOf<String, GroupPause>()
             var userMayBlock = true
             var generalAccessGroup: String? = null
             val blockHours = linkedMapOf<String, String>()
@@ -361,9 +520,34 @@ data class Settings(
                     }
                     "captcha" -> for (k in value.split(' ').filter { it.isNotEmpty() }) captcha += Captcha.of(k) ?: return null
                     "load-pictures" -> loadPictures = value.toBooleanStrictOrNull() ?: return null
+                    "youtube-focus" -> youtubeFocus = value.toBooleanStrictOrNull() ?: return null
                     "user-may-block" -> userMayBlock = value.toBooleanStrictOrNull() ?: return null
                     "block-site" -> blockedSites += Allowlist.Entry.parse(value) ?: return null
-                    "block-page" -> blockedPages += Pages.Page.parse(value)?.takeIf { it.url == value } ?: return null
+                    "block-page" -> blockedPages += Pages.Page.readBlock(value) ?: return null
+                    "block-until", "block-item-until", "block-site-until" -> {
+                        val millis = value.substringBefore('\t').toLongOrNull()?.takeIf { it > 0 } ?: return null
+                        val end = Instant.ofEpochMilli(millis)
+                        val target = value.substringAfter('\t', "")
+                        if (key == "block-site-until") {
+                            val site = Allowlist.Entry.parse(target)?.takeIf { show(it) == target } ?: return null
+                            if (siteBlockUntil.put(site, end) != null) return null
+                        } else {
+                            val page = if (key == "block-item-until") {
+                                Pages.Page.readBlock(target)?.takeIf { it.query.isNotEmpty() }
+                            } else Pages.Page.currentForBlock(target)?.takeIf { it.url == target }
+                            if (page == null) return null
+                            if (blockUntil.put(page, end) != null) return null
+                        }
+                    }
+                    "group-pause" -> {
+                        val end = value.substringBefore('\t')
+                        val name = value.substringAfter('\t', "")
+                        val until = if (end == "admin") null else {
+                            val millis = end.toLongOrNull()?.takeIf { it > 0 } ?: return null
+                            Instant.ofEpochMilli(millis)
+                        }
+                        if (name.isEmpty() || pauses.put(name, GroupPause(until)) != null) return null
+                    }
                     "time-window" -> {
                         val name = value.substringBefore('\t')
                         val window = TimeWindow.decode(value.substringAfter('\t', "")) ?: return null
@@ -372,6 +556,19 @@ data class Settings(
                     "during" -> {
                         val fields = value.split('\t')
                         if (fields.size != 2 || hours.put(fields[0], fields[1]) != null) return null
+                    }
+                    "group-limit", "group-limit-off", "daily-limit" -> {
+                        val fields = value.split('\t')
+                        val legacy = key == "daily-limit"
+                        if (fields.size != (if (legacy) 3 else 4)) return null
+                        val name = fields[0]
+                        val id = if (legacy) DailyLimit.legacyId(name) else try {
+                            java.util.UUID.fromString(fields[3]).takeIf { it.toString() == fields[3] } ?: return null
+                        } catch (_: IllegalArgumentException) { return null }
+                        val limit = DailyLimit(fields[1].toIntOrNull() ?: return null, fields[2].toIntOrNull() ?: return null,
+                            id, enabled = key != "group-limit-off")
+                        if ((if (legacy) legacyLimits else limits).put(name, limit) != null) return null
+                        if (!legacy) windows.getOrPut(name) { mutableListOf() }
                     }
                     "general-access" -> {
                         if (generalAccessGroup != null || value.isEmpty()) return null
@@ -386,14 +583,35 @@ data class Settings(
                     else -> return null
                 }
             }
+            // A per-entry limit from an older list must never spread to other group members.
+            // Reuse a solo schedule or copy the old hours to a dedicated group.
+            if (legacyLimits.isNotEmpty() && limits.isNotEmpty()) return null
+            if (hours.values.any { it !in windows } || pauses.keys.any { it !in windows }) return null
+            val memberCounts = hours.values.groupingBy { it }.eachCount()
+            for ((owner, limit) in legacyLimits) {
+                val previous = hours[owner]
+                if (previous != null && previous != generalAccessGroup && memberCounts[previous] == 1) {
+                    limits[previous] = limit
+                    continue
+                }
+                val base = ownerName(owner).take(70)
+                var name = base
+                var number = 2
+                while (windows.keys.any { it.equals(name, ignoreCase = true) }) name = "$base (${number++})"
+                windows[name] = windows[previous].orEmpty().toMutableList()
+                hours[owner] = name
+                limits[name] = limit
+            }
             val s = Settings(
                 sites = sites.distinct(), alsoAllow = also.distinct(), home = home ?: return null,
                 blockOtherSites = block ?: return null, allowFiles = files ?: return null, pages = pages.distinct(),
                 userMayRemove = userMayRemove, extras = extras, captcha = captcha, loadPictures = loadPictures,
-                timeGroups = windows.map { (name, times) -> TimeGroup(name, times) }, hours = hours,
+                timeGroups = windows.map { (name, times) -> TimeGroup(name, times, limits[name], pauses[name]) }, hours = hours,
                 blockedSites = blockedSites.distinct(), blockedPages = blockedPages.distinct(), userMayBlock = userMayBlock,
                 generalAccessGroup = generalAccessGroup, blockHours = blockHours,
+                blockUntil = blockUntil, siteBlockUntil = siteBlockUntil,
                 recentAllowed = recentAllowed.toList(), recentBlocked = recentBlocked.toList(),
+                youtubeFocus = youtubeFocus,
             )
             if (extras.keys.any { it !in s.owners() }) return null        // a host for a site that isn't listed
             return if (s.problem() == null) s else null

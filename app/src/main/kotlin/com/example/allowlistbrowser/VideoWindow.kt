@@ -34,6 +34,10 @@ object VideoWindow {
     /** Wider than tall: full screen turns the phone sideways for it. */
     fun landscape(size: Pair<Int, Int>?) = size != null && size.first > size.second
 
+    /** Compare areas across rotation. Allow room for system bars and cutouts during a PiP transition. */
+    fun isFullSize(width: Int, height: Int, fullWidth: Int, fullHeight: Int) =
+        width.toLong() * height >= fullWidth.toLong() * fullHeight * 7 / 10
+
     /** A rectangle in pixels. */
     data class Box(val left: Int, val top: Int, val right: Int, val bottom: Int)
 

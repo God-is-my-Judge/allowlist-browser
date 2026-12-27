@@ -1,0 +1,4 @@
+<resources>
+    <string name="visit_loading">Loading…</string>
+    <string name="visit_unavailable">This page couldn’t be read in the text preview.</string>
+</resources>

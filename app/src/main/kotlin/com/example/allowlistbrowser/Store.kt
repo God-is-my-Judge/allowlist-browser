@@ -11,12 +11,14 @@ import java.io.File
  * mid-write leaves the old file whole.
  */
 class Store(private val dir: File) {
+    val review = AdminReview(dir)
     private val settingsFile = File(dir, "settings.txt")
     private val pinFile = File(dir, "pin.txt")
     private val bookmarksFile = File(dir, "bookmarks.txt")
     private val tabsFile = File(dir, "tabs.txt")
     private val selectedTabFile = File(dir, "selected-tab.txt")
     private val usageFile = File(dir, "usage.txt")
+    private val dailyFile = File(dir, "daily-time.txt")
     private val pendingFile = File(dir, "waiting.txt")
     private val noticesFile = File(dir, "notices.txt")
     private val counterFile = File(dir, "first-48-hours.txt")
@@ -41,14 +43,25 @@ class Store(private val dir: File) {
     /** Only a successful PIN check can release a PIN pause, even if another screen is still open. */
     fun setGeneralAccessPause(pause: GeneralAccessPause): Boolean = synchronized(pinLock) {
         if (generalAccessPause() == GeneralAccessPause.UntilPin && pause != GeneralAccessPause.UntilPin) return false
+        val old = generalAccessPause()
         write(generalAccessFile, pause.encode())
+        if (old != pause) review.changed(when (pause) {
+            GeneralAccessPause.None -> "General access resumed"
+            GeneralAccessPause.UntilPin -> "General access paused until PIN entry"
+            GeneralAccessPause.Manual -> "General access paused until manually resumed"
+            is GeneralAccessPause.UntilOpening -> "General access paused until ${pause.opening.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()}"
+        })
         true
     }
 
-    /** On unless Admin turned it off: a pause holds until the PIN resumes it. Unreadable counts as on. */
+    /** By default, resuming a pause takes the PIN. Unreadable counts as on. */
     fun requireResumePin() = runCatching { requireResumePinFile.readText().trim() }.getOrNull() != "false"
 
-    fun setRequireResumePin(required: Boolean) = write(requireResumePinFile, required.toString())
+    fun setRequireResumePin(required: Boolean) {
+        val old = requireResumePin()
+        write(requireResumePinFile, required.toString())
+        if (required != old) review.changed(if (required) "Manual resume requires PIN" else "Manual resume allowed without PIN")
+    }
 
     /**
      * On unless turned off. They come only from listed addresses ([Policy.allowsDownload]), so the
@@ -58,7 +71,11 @@ class Store(private val dir: File) {
     fun webDownloadsEnabled() = !webDownloadsFile.exists() ||
         runCatching { webDownloadsFile.readText().trim() }.getOrNull() == "true"
 
-    fun setWebDownloadsEnabled(enabled: Boolean) = write(webDownloadsFile, enabled.toString())
+    fun setWebDownloadsEnabled(enabled: Boolean) {
+        val old = webDownloadsEnabled()
+        write(webDownloadsFile, enabled.toString())
+        if (old != enabled) review.changed(if (enabled) "Downloads enabled" else "Downloads disabled")
+    }
 
     fun history(): List<Bookmark> = if (historyFile.isFile) Bookmark.decode(historyFile.readText()) else emptyList()
 
@@ -153,20 +170,20 @@ class Store(private val dir: File) {
     }
 
     /** The settings in effect, or null if nothing is open yet (or the file can't be read: closed rather than open). */
-    fun settings(): Settings? = if (settingsFile.isFile) Settings.decode(settingsFile.readText()) else null
+    fun settings(): Settings? = if (settingsFile.isFile) Settings.decode(settingsFile.readText())?.withoutExpiredBlocks() else null
 
     /** Puts [s] in effect; null = nothing open. */
     fun save(s: Settings?) {
         if (s == null) { settingsFile.delete(); return }
         require(s.problem() == null) { s.problem()!! }
-        write(settingsFile, s.encode())
+        write(settingsFile, s.withoutExpiredBlocks().encode())
     }
 
     /** The list saved during the first 48 hours, opening when they're up. */
-    fun pending(): Settings? = if (pendingFile.isFile) Settings.decode(pendingFile.readText()) else null
+    fun pending(): Settings? = if (pendingFile.isFile) Settings.decode(pendingFile.readText())?.withoutExpiredBlocks() else null
 
     fun savePending(s: Settings?) {
-        if (s == null) pendingFile.delete() else write(pendingFile, s.encode())
+        if (s == null) pendingFile.delete() else write(pendingFile, s.withoutExpiredBlocks().encode())
     }
 
     /**
@@ -198,14 +215,19 @@ class Store(private val dir: File) {
     fun list(): Settings? = pending() ?: settings()
 
     /** Saves [s] where it belongs now: waiting, during the first 48 hours, else in effect. */
-    fun saveList(s: Settings, now: Waiting.Clock) {
+    fun saveList(s: Settings, now: Waiting.Clock, authenticator: Boolean = false) {
+        val previous = list() ?: Settings.starter
         if (tick(now) != null) savePending(s) else save(s)
+        review.changed(*AdminReview.changes(previous, s, authenticator).toTypedArray())
     }
 
     /** Sites and pages asked for, waiting for the PIN. */
     fun requests(): List<Request> = if (requestsFile.isFile) Request.decode(requestsFile.readText()) else emptyList()
 
-    fun saveRequests(list: List<Request>) = write(requestsFile, Request.encode(list.distinct().take(Request.MAX)))
+    fun requestInfo() = if (requestsFile.isFile) RequestInfo.decode(requestsFile.readText()) else emptyMap()
+
+    fun saveRequests(list: List<Request>, notes: Map<Request, RequestInfo> = emptyMap()) =
+        write(requestsFile, Request.encode(list.distinct().take(Request.MAX), requestInfo() + notes))
 
     /** Which of the reminders have been shown: "install" and "open". */
     fun notices(): Set<String> = if (noticesFile.isFile) noticesFile.readLines().map { it.substringBefore(' ') }.filter { it.isNotBlank() }.toSet() else emptySet()
@@ -224,12 +246,18 @@ class Store(private val dir: File) {
     fun save(p: Pin) = synchronized(pinLock) { write(pinFile, p.encode()) }
 
     /** A PIN check and its saved failure count are one operation, even across Settings screens. */
-    fun checkPin(attempt: String, clock: () -> Waiting.Clock): Pin.Result? = synchronized(pinLock) {
+    fun checkPin(attempt: String, clock: () -> Waiting.Clock) = verifyPin(attempt, clock, resumeAccess = true)
+
+    /** One address shares the failure counter with Admin, without opening general access. */
+    fun checkApprovalPin(attempt: String, clock: () -> Waiting.Clock) = verifyPin(attempt, clock, resumeAccess = false)
+
+    private fun verifyPin(attempt: String, clock: () -> Waiting.Clock, resumeAccess: Boolean): Pin.Result? = synchronized(pinLock) {
         val before = pin() ?: return@synchronized null
         val result = before.check(attempt, clock())
         if (result.pin != before) write(pinFile, result.pin.encode())
-        if (result is Pin.Result.Right && generalAccessPause() == GeneralAccessPause.UntilPin) {
+        if (resumeAccess && result is Pin.Result.Right && generalAccessPause() == GeneralAccessPause.UntilPin) {
             write(generalAccessFile, GeneralAccessPause.None.encode())
+            review.changed("General access resumed with PIN")
         }
         result
     }
@@ -242,14 +270,58 @@ class Store(private val dir: File) {
     fun tabs(): List<String> = if (tabsFile.isFile) tabsFile.readLines().filter { it.isNotBlank() }.take(MAX_TABS) else emptyList()
 
     /** Which of [tabs] was showing when they were saved, or -1 (none of them, or saved by an older version). */
-    fun selectedTab(): Int = if (selectedTabFile.isFile) selectedTabFile.readText().trim().toIntOrNull() ?: -1 else -1
+    fun selectedTab(): Int = if (selectedTabFile.isFile)
+        selectedTabFile.readText().substringBefore('\n').trim().toIntOrNull() ?: -1 else -1
 
-    fun saveTabs(urls: List<String>, selected: Int = -1) {
+    /** The selection is followed by optional opaque IDs in tab order, then an optional modes line.
+     * An image also has to authenticate against the exact restored address. */
+    internal fun tabPreviewIds(count: Int): List<String> {
+        if (!selectedTabFile.isFile) return emptyList()
+        val ids = selectedTabFile.readLines().drop(1).takeWhile { !it.startsWith("desktop ") && !it.startsWith("group ") }
+        return ids.takeIf { it.size == count && it.distinct().size == count && it.all(PreviewFiles::validId) }.orEmpty()
+    }
+
+    /** Modes follow tab positions, even for duplicate addresses and tabs without saved pictures. */
+    internal fun tabDesktopModes(count: Int): List<Boolean> {
+        if (!selectedTabFile.isFile) return emptyList()
+        val line = selectedTabFile.readLines().lastOrNull()?.takeIf { it.startsWith("desktop ") } ?: return emptyList()
+        val modes = line.removePrefix("desktop ")
+        if (modes.length != count || modes.any { it != '0' && it != '1' }) return emptyList()
+        return modes.map { it == '1' }
+    }
+
+    internal fun tabGroups(): List<String> = if (selectedTabFile.isFile)
+        selectedTabFile.readLines().filter { it.startsWith("group ") } else emptyList()
+
+    fun saveTabs(
+        urls: List<String>, selected: Int = -1, previewIds: List<String> = emptyList(), desktop: List<Boolean> = emptyList(),
+        groups: List<String> = emptyList(),
+    ) {
         write(tabsFile, urls.take(MAX_TABS).joinToString("") { it.replace("\n", "") + "\n" })
-        write(selectedTabFile, (if (selected in 0 until minOf(urls.size, MAX_TABS)) selected else -1).toString())
+        val index = if (selected in 0 until minOf(urls.size, MAX_TABS)) selected else -1
+        val ids = if (previewIds.size == urls.size) previewIds.take(MAX_TABS) else emptyList()
+        val modes = if (desktop.isNotEmpty() && desktop.size == urls.size)
+            desktop.take(MAX_TABS).joinToString("", prefix = "\ndesktop ") { if (it) "1" else "0" } else ""
+        write(selectedTabFile, (listOf(index.toString()) + ids + groups).joinToString("\n") + modes)
     }
 
     fun usage(): Usage = if (usageFile.isFile) Usage.decode(usageFile.readText()) else Usage()
+
+    /** Only the browser starting with the active list prunes old totals. Settings may be editing a pending list. */
+    fun dailyLimits(s: Settings, starting: Boolean = false): DailyLimits? {
+        if (s.timeGroups.none { it.activeLimit != null }) {
+            if (starting && dailyFile.exists()) dailyFile.delete()
+            if (starting && (s.hours.isNotEmpty() || s.generalAccessGroup != null))
+                return DailyLimits(s, java.time.LocalDate.now(), review = review)
+            return null
+        }
+        val saved = if (dailyFile.isFile) dailyFile.readText() else ""
+        val clock = DailyLimits(s, java.time.LocalDate.now(), saved, review.takeIf { starting })
+        if (starting && saved.isNotEmpty() && saved != clock.encode()) saveDailyTime(clock)
+        return clock
+    }
+
+    fun saveDailyTime(limits: DailyLimits) = write(dailyFile, limits.encode())
 
     /** Settings › Browser › Reset most-used counts: every visit count goes back to none. */
     fun clearUsage() { usageFile.delete() }
@@ -262,7 +334,7 @@ class Store(private val dir: File) {
     }
 
     companion object {
-        const val MAX_TABS = 20
+        const val MAX_TABS = 100
         private val pinLock = Any()
     }
 

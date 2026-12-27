@@ -31,20 +31,23 @@ internal class TabSearch(
     private val activity: Activity,
     private val pages: List<Page>,
     private val ports: PagePorts,
+    initialQuery: String,
     /** Open a result: the tab, the text for Find in page, and its options. */
     private val open: (Page, String?, FindOptions) -> Unit,
     private val close: () -> Unit,
 ) {
     data class Page(
-        val session: GeckoSession,
+        val session: GeckoSession?,
         val address: String,
         val title: String,
         val recent: Boolean,
+        val select: () -> Unit,
         val available: () -> Boolean,
     )
     /** [first]: with a pattern, the text of its first match (what Find in page then looks for). */
     private data class Hit(val page: Page, val total: Int? = null, val first: String? = null, val fields: TabFields? = null)
-    private data class Results(val term: String, val options: FindOptions, val hits: List<Hit>, val skipped: Int)
+    private data class Results(val term: String, val options: FindOptions, val hits: List<Hit>, val skipped: Int,
+                               val includesUnloaded: Boolean = false)
 
     private val selected = pages.filter(Page::recent).ifEmpty { pages }.toMutableSet()
     private val pending = linkedSetOf<Page>()
@@ -52,7 +55,7 @@ internal class TabSearch(
     private var timeout: Runnable? = null
     private var generation = 0
     private var dialog: AlertDialog? = null
-    private var query = ""
+    private var query = initialQuery.take(200)
     private var results: Results? = null
     private var scopeOpen = false
     private var resultsScroll = 0
@@ -85,11 +88,26 @@ internal class TabSearch(
                 maxLines = 2
                 minHeight = dp(56)
                 isChecked = page in selected
-                setOnCheckedChangeListener { _, checked -> if (checked) selected.add(page) else selected.remove(page) }
                 choices.addView(this)
             }
         }
-        choices.addView(Ui.button(activity, "Select all") { checkboxes.values.forEach { it.isChecked = true } }, 0)
+        val toggle = Ui.button(activity, "Select all") {
+            val visible = checkboxes.values.filter { it.visibility == View.VISIBLE }
+            val check = visible.any { !it.isChecked }
+            visible.forEach { it.isChecked = check }
+        }
+        fun updateSelection() {
+            toggle.visibility = if (checkboxes.values.any { it.visibility == View.VISIBLE }) View.VISIBLE else View.GONE
+            toggle.text = if (checkboxes.values.all { it.visibility != View.VISIBLE || it.isChecked }) "Deselect all" else "Select all"
+        }
+        checkboxes.forEach { (page, box) ->
+            box.setOnCheckedChangeListener { _, checked ->
+                if (checked) selected.add(page) else selected.remove(page)
+                updateSelection()
+            }
+        }
+        choices.addView(toggle, 0)
+        updateSelection()
 
         val output = column()
         val panel = column().apply {
@@ -115,6 +133,7 @@ internal class TabSearch(
                 1 -> "1 matching tab"
                 else -> "${hits.size} matching tabs"
             }))
+            if (found.includesUnloaded) output.addView(note("Unloaded tabs are searched by title and address only."))
             if (unavailable > 0) {
                 output.addView(note(if (unavailable == 1) "1 tab’s page text is unavailable or has changed"
                     else "$unavailable tabs have unavailable or changed page text"))
@@ -186,11 +205,11 @@ internal class TabSearch(
                             val fieldHit = fields[page]
                             body[page]?.copy(fields = fieldHit) ?: fieldHit?.let { Hit(page, fields = it) }
                         }
-                        results = found.copy(hits = rows)
+                        results = found.copy(hits = rows, includesUnloaded = targets.any { it.session == null })
                         searchButton.isEnabled = true
                         drawResults()
                     }
-                    val available = targets.filter { it.available() }
+                    val available = targets.filter { it.session != null && it.available() }
                     if (available.isEmpty()) finished(Results(term, chosen, emptyList(), 0))
                     else if (pattern != null) runPatternSearch(term, chosen, pattern, available, finished)
                     else runSearch(term, chosen, available, finished)
@@ -203,6 +222,7 @@ internal class TabSearch(
         redraw = {
             val y = scroll.scrollY
             checkboxes.forEach { (page, box) -> box.visibility = if (page.available()) View.VISIBLE else View.GONE }
+            updateSelection()
             drawResults()
             scroll.post { scroll.scrollTo(0, y) }
         }
@@ -233,7 +253,7 @@ internal class TabSearch(
         var unavailable = 0
         fun complete(page: Page, result: GeckoSession.FinderResult?) {
             if (stamp != generation || !pending.remove(page)) return
-            if (page.session.isOpen) page.session.finder.clear()
+            if (page.session?.isOpen == true) page.session.finder.clear()
             if (result == null || !page.available()) unavailable++
             else if (result.found) hits[page] = Hit(page, result.total)
             if (pending.isEmpty()) {
@@ -245,7 +265,7 @@ internal class TabSearch(
         timeout = Runnable { pending.toList().forEach { complete(it, null) } }
             .also { handler.postDelayed(it, 4_000L) }
         for (page in pages) {
-            val finder = page.session.finder
+            val finder = checkNotNull(page.session).finder
             finder.clear()
             finder.displayFlags = 0
             finder.find(term, GeckoSession.FINDER_FIND_FORWARD or chosen.finderFlags)
@@ -288,10 +308,12 @@ internal class TabSearch(
             }
         }
         for (page in pages) {
-            ports.ask(page.session, "text", 4_000) { answer ->
+            val session = checkNotNull(page.session)
+            ports.ask(session, "text", 4_000) { answer ->
+                if (!page.available()) { complete(page, null, searched = false); return@ask }
                 val text = answer?.takeIf { PagePorts.from(it, page.address) }?.optString("text")
                 if (text != null) match(page, text)
-                else page.session.sessionPageExtractor.getPageContent(ContentParams(false, true))
+                else session.sessionPageExtractor.getPageContent(ContentParams(false, true))
                     .accept({ match(page, it) }, { match(page, null) })
             }
         }
@@ -301,7 +323,7 @@ internal class TabSearch(
         generation++
         timeout?.let(handler::removeCallbacks)
         timeout = null
-        for (page in pending) if (page.session.isOpen) page.session.finder.clear()
+        for (page in pending) if (page.session?.isOpen == true) page.session.finder.clear()
         pending.clear()
     }
 

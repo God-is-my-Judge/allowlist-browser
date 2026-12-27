@@ -326,6 +326,30 @@ test('not zoomed, the shown video is placed by the browser: centred, or a wide o
   assert.ok(!video.hasAttribute(PLACE) && !box.hasAttribute(PLACE_PATH), 'and when full screen ends, the page as it was');
 });
 
+test('the portrait video box stays opaque across seeks, player changes and a round trip through PiP', () => {
+  const css = readFileSync(join(__dirname, '../../main/assets/guard/fill.css'), 'utf8');
+  assert.match(css, /@media \(orientation: portrait\)\s*\{\s*video\[data-allowlist-place\]\s*\{[^}]*background:\s*#000 !important;/);
+  const first = element('video', { width: 600, height: 400, paused: false });
+  const next = element('video', { width: 600, height: 400 });
+  for (const v of [first, next]) Object.assign(v, { videoWidth: 640, videoHeight: 360 });
+  const f = fixture({ full: element('div', { children: [first, next] }) });
+  const port = f.connections[0];
+  port.send({ fill: false, top: true });
+  f.emit('seeked', first);
+  assert.equal(first.getAttribute(PLACE), 'top');
+  first.paused = true;
+  next.paused = false;
+  f.emit('play', next);
+  assert.equal(first.hasAttribute(PLACE), false);
+  assert.equal(next.getAttribute(PLACE), 'top');
+  port.send({ fill: false, top: true, pip: true });
+  assert.equal(next.hasAttribute(PLACE), false);
+  port.send({ fill: false, top: true });
+  assert.equal(next.getAttribute(PLACE), 'top');
+  f.change(null);
+  assert.equal(next.hasAttribute(PLACE), false);
+});
+
 test('the black bars built into a wide picture are told once two frames agree, and only smaller after', () => {
   const video = element('video', { width: 1920, height: 1080, paused: false });
   Object.assign(video, { videoWidth: 1920, videoHeight: 1080, readyState: 4, currentSrc: 'blob:film' });

@@ -11,6 +11,19 @@ class TabSwipeTest {
 
     private fun start(y: Float = 12f, enabled: Boolean = true) = swipe.start(100f, y, enabled)
 
+    @Test fun reversingChangesThePreviewAndTargetButNeverEnablesDisabledSwipes() {
+        swipe.start(100f, 12f, enabled = true, reversed = true)
+        assertTrue(swipe.claim(118f, 12f, false))
+        assertEquals(.5f, swipe.progress(118f, 12f))
+        assertEquals(1, swipe.finish(136f, 12f))
+        swipe.start(100f, 12f, enabled = true, reversed = true)
+        assertTrue(swipe.claim(82f, 12f, false))
+        assertEquals(-1, swipe.finish(64f, 12f))
+        swipe.start(100f, 12f, enabled = false, reversed = true)
+        assertFalse(swipe.claim(136f, 12f, false))
+        assertEquals(0, swipe.finish(136f, 12f))
+    }
+
     @Test fun useTheFullTopBarAndClearTheHomeAndBackGestures() {
         fun safe(x: Float, y: Float, gap: Int = 6) =
             insideSwipeArea(x, y, 400, 800, left = 24, right = 24, bottom = 24, bottomGap = gap)

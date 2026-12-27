@@ -154,18 +154,21 @@ object Verses {
     fun toMarkdown(sections: List<Section>): String = buildString {
         append("# Verses for Allowlist Browser\n\n")
         append("The new-tab page and the reminders show these, taking turns between the translations.\n")
-        append("Use this file as a template for the passages you want to display. Import your selection from Settings & More › Browser.\n")
+        append("Use this file as a template for the passages you want to display. Import your selection from Settings › Browser.\n")
         append("Quote the published wording and follow each publisher’s quotation terms.\n\n")
         append("- `## CSB` starts a translation: its code as Blue Letter Bible uses it (CSB, LSB, KJV, ESV…).\n")
-        append("- `Notice:` under it is shown with its verses. Keep the notice the publisher asks for.\n")
+        append("- Put the copyright and permissions notice on one line after `Notice:` under each translation, before its first verse.\n")
+        append("  Keep the publisher’s wording. Readers can open it under © Permissions.\n")
         append("  `[label](https://…)` in it is a link.\n")
         append("- `Read:` (optional) is the translation's own reader, with `{ref}` where the reference goes.\n")
         append("- `### reference` is a verse, with its text on the lines under it.\n")
         for (s in sections) {
             append("\n## ").append(s.translation).append("\n\n")
-            if (s.notice.isNotBlank()) append("Notice: ").append(s.notice).append("\n")
+            append("Notice:")
+            if (s.notice.isNotBlank()) append(" ").append(s.notice)
+            append("\n")
             if (s.read.isNotBlank()) append("Read: ").append(s.read).append("\n")
-            if (s.notice.isNotBlank() || s.read.isNotBlank()) append("\n")
+            append("\n")
             for (v in s.verses) append("### ").append(v.ref).append("\n").append(v.text).append("\n\n")
         }
     }.trimEnd() + "\n"

@@ -53,6 +53,20 @@ class Pages(entries: Collection<Page>) {
                 if (p.query.isEmpty() || keepOnly(p.host, p.path) != null) return p
                 return if (p.path == "/") null else p.copy(query = "")
             }
+
+            /** A current page can be the homepage itself. Never promote it to a whole site. */
+            fun currentForBlock(url: String): Page? {
+                val a = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
+                if (a.port != null) return null
+                val path = pathOf(a.rest) ?: return null
+                if (path.trimEnd('/').isEmpty()) return Page(a.host, "/")
+                if (normalizedRestrictionPath(path).isNullOrEmpty()) return null
+                return parseForBlock(url)
+            }
+
+            /** Also accepts a saved homepage block, which is never an allowlist entry. */
+            internal fun readBlock(url: String): Page? =
+                (parse(url) ?: currentForBlock(url))?.takeIf { it.url == url }
         }
     }
 
@@ -85,6 +99,7 @@ class Pages(entries: Collection<Page>) {
         val given by lazy { paramsOf(queryPart(a.rest)) }
         return paths.any { (it, page) ->
             if (it == null) return@any true
+            if (page.path == "/" && page.query.isEmpty()) return@any path.isEmpty()
             if (page.query.isEmpty()) return@any path == it || path.startsWith("$it/")
             path.ifEmpty { "/" } == it.ifEmpty { "/" } && given.let { g -> g == null || page.params.all { p -> p in g } }
         }

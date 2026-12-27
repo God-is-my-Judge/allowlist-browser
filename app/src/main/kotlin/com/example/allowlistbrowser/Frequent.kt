@@ -195,6 +195,6 @@ enum class StartFirst(val pref: String, val label: String) {
 
     companion object {
         const val PREF = "start-first"
-        fun of(pref: String?) = entries.firstOrNull { it.pref == pref } ?: BOOKMARKS
+        fun of(pref: String?) = entries.firstOrNull { it.pref == pref } ?: FREQUENT
     }
 }

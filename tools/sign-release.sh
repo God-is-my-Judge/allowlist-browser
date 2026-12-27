@@ -3,6 +3,15 @@
 #
 #   allowlist-browser/tools/sign-release.sh            # the APKs for GitHub and Obtainium
 #   allowlist-browser/tools/sign-release.sh --bundle   # the App Bundle (.aab) for Google Play
+#   allowlist-browser/tools/sign-release.sh --both     # both, with one password
+#   add --skip-youtube-check                              # a test build while YouTube is broken
+#
+# Every signed build checks the YouTube focus option against live YouTube and stops if it's broken
+# or the check can't run (no Node, no Chromium, offline). --skip-youtube-check skips it for a test
+# build; such a build isn't recorded as checked, so tools/release-engine-update.sh won't publish it.
+#
+# The APKs and the bundle are built in separate Gradle runs: while a bundle is being built the
+# per-phone APK splits are off, so one run would give a single universal APK instead.
 #
 # It asks for the key's password and checks it opens the key before building (three tries), then
 # shows the certificate so you can see it's the right key. The password stays in this script's
@@ -13,8 +22,20 @@
 # (storeFile, keyAlias), or the file named by ALLOWLIST_SIGNING.
 set -euo pipefail
 cd "$(dirname "$0")/.."
-TASK=assemblePublicRelease; OUT=app/build/outputs/apk/public/release/
-if [ "${1:-}" = "--bundle" ]; then TASK=bundlePublicRelease; OUT=app/build/outputs/bundle/publicRelease/; shift; fi
+APKS=app/build/outputs/apk/public/release/; AAB=app/build/outputs/bundle/publicRelease/
+TASKS=(assemblePublicRelease); OUTS=("$APKS"); SKIP_YOUTUBE=; GRADLE_ARGS=()
+for a in "$@"; do
+  case "$a" in
+    --bundle) TASKS=(bundlePublicRelease); OUTS=("$AAB") ;;
+    --both)   TASKS=(assemblePublicRelease bundlePublicRelease); OUTS=("$APKS" "$AAB") ;;
+    --skip-youtube-check) SKIP_YOUTUBE=1 ;;
+    *[Bb]undle*|*assemble*) echo "Give --bundle or --both rather than a Gradle task ($a)." >&2; exit 1 ;;
+    *) GRADLE_ARGS+=("$a") ;;
+  esac
+done
+# A pass is recorded per signing run: never keep one from an earlier build.
+rm -rf app/build/youtube-check
+if [ -n "$SKIP_YOUTUBE" ]; then GRADLE_ARGS+=(-PskipYouTubeCheck); else export REQUIRE_LIVE_YOUTUBE=1; fi
 PROPS="${ALLOWLIST_SIGNING:-$HOME/.allowlist-release/signing.properties}"
 [ -r "$PROPS" ] || { echo "No $PROPS: make a key first with tools/make-release-key.sh." >&2; exit 1; }
 value() { sed -n "s/^[[:space:]]*$1[[:space:]]*[=:][[:space:]]*//p" "$PROPS" | tail -1; }
@@ -47,6 +68,30 @@ if [ ! -f local.properties ] && [ -z "${ANDROID_HOME:-}" ] && [ -d "$HOME/Androi
   export ANDROID_HOME="$HOME/Android/Sdk"
 fi
 
-./gradlew --no-configuration-cache "$TASK" "$@"
+# Ubuntu blocks the sandbox a downloaded Chromium normally uses, so the YouTube check's browser
+# stops at once in an ordinary terminal. An installed browser's own sandbox helper works instead.
+if [ -z "${CHROME_DEVEL_SANDBOX:-}" ]; then
+  for helper in /opt/google/chrome/chrome-sandbox /opt/brave.com/brave/chrome-sandbox /usr/lib/chromium/chrome-sandbox; do
+    if [ -u "$helper" ] && [ -x "$helper" ]; then export CHROME_DEVEL_SANDBOX="$helper"; break; fi
+  done
+fi
+
+for task in "${TASKS[@]}"; do
+  if ! ./gradlew --no-configuration-cache "$task" ${GRADLE_ARGS[@]+"${GRADLE_ARGS[@]}"}; then
+    unset ALLOWLIST_KEY_PASSWORD
+    echo
+    echo "The build stopped. If the YouTube focus check failed (see above):"
+    echo "  'inconclusive': the check couldn't run (its browser didn't start, or no internet)."
+    echo "  anything else: YouTube has probably changed its pages and the option needs fixing."
+    echo "Either way, fix it before a release. For a test build only:"
+    echo "  tools/sign-release.sh $* --skip-youtube-check"
+    exit 1
+  fi
+done
 unset ALLOWLIST_KEY_PASSWORD
-echo "Signed: $OUT"; ls -1 "$OUT" | grep -E "\.(apk|aab)$" || true
+for out in "${OUTS[@]}"; do echo "Signed: $out"; ls -1 "$out" | grep -E "\.(apk|aab)$" || true; done
+if [ -n "$SKIP_YOUTUBE" ]; then
+  echo "!! YouTube focus check SKIPPED: for testing only. The release script won't publish this build."
+else
+  echo "YouTube focus option checked against live YouTube: passed."
+fi

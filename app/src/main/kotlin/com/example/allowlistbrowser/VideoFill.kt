@@ -28,7 +28,7 @@ internal class VideoFill(
         set(value) {
             if (field == value) return
             field = value
-            ports.toList().forEach(::send)
+            refresh()
         }
 
     override fun onConnect(port: WebExtension.Port) {
@@ -48,13 +48,18 @@ internal class VideoFill(
 
     fun set(fill: Boolean) {
         Ui.prefs(context).edit().putBoolean(PREF, fill).apply()
-        ports.toList().forEach(::send)
+        refresh()
     }
+
+    fun refresh() = ports.toList().forEach(::send)
 
     private fun send(port: WebExtension.Port) {
         try {
+            val prefs = Ui.prefs(context)
             port.postMessage(JSONObject().put("fill", on).put("pip", pip)
-                .put("top", Ui.prefs(context).getBoolean(TOP, false)))
+                .put("top", prefs.getBoolean(TOP, false))
+                .put("back", PlaybackSide.BACK.read(prefs).seconds)
+                .put("forward", PlaybackSide.FORWARD.read(prefs).seconds))
         } catch (_: IllegalStateException) {
             ports.remove(port) // The document left full screen or went away.
         }

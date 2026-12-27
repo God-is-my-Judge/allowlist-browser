@@ -98,7 +98,7 @@ internal class DownloadFiles(filesDir: File) {
             }.getOrNull()
         }
 
-    fun stage(stream: InputStream, name: String, mime: String, url: String): File {
+    fun stage(stream: InputStream, name: String, mime: String, url: String, cancelled: () -> Boolean = { false }): File {
         dir.mkdirs()
         val old = items()
         val space = MAX_TOTAL_BYTES - old.sumOf { it.file.length() }
@@ -110,6 +110,7 @@ internal class DownloadFiles(filesDir: File) {
                 val buffer = ByteArray(8_192)
                 var bytes = 0L
                 while (true) {
+                    if (cancelled()) throw java.io.InterruptedIOException("Cancelled")
                     val n = stream.read(buffer)
                     if (n < 0) break
                     bytes += n

@@ -18,6 +18,12 @@ internal fun insideSwipeArea(
 
 /** One finger, one step on release. Use the same distance for the preview and the final decision. */
 internal class TabSwipe(private val slop: Int, private val minDistance: Int) {
+    companion object {
+        const val ENABLED = "tab-swipe"
+        const val REVERSED = "tab-swipe-reversed"
+    }
+
+    private var reversed = false
     private var startX = 0f
     private var startY = 0f
     var tracking = false
@@ -25,7 +31,8 @@ internal class TabSwipe(private val slop: Int, private val minDistance: Int) {
     var claimed = false
         private set
 
-    fun start(x: Float, y: Float, enabled: Boolean) {
+    fun start(x: Float, y: Float, enabled: Boolean, reversed: Boolean = false) {
+        this.reversed = reversed
         startX = x
         startY = y
         claimed = false
@@ -46,11 +53,11 @@ internal class TabSwipe(private val slop: Int, private val minDistance: Int) {
         return true
     }
 
-    /** Signed step in stored order. A right pull always moves away from the bar. */
+    /** Signed step in stored order. By default a right pull moves away from the bar. */
     fun progress(x: Float, y: Float): Float {
         val dx = x - startX
         if (!tracking || !claimed || abs(dx) <= slop || abs(dx) < 1.5f * abs(y - startY)) return 0f
-        return (-dx / minDistance).coerceIn(-1f, 1f)
+        return ((if (reversed) dx else -dx) / minDistance).coerceIn(-1f, 1f)
     }
 
     fun finish(x: Float, y: Float): Int {

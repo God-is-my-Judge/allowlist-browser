@@ -63,7 +63,14 @@ sealed class Request {
             }
         }.distinct().take(MAX)
 
-        fun encode(list: List<Request>) = list.joinToString("") { it.encode() + "\n" }
+        fun encode(list: List<Request>, details: Map<Request, RequestInfo> = emptyMap()) = buildString {
+            for (r in list) {
+                append(r.encode()).append('\n')
+                val note = details[r] ?: continue
+                if (note.title.isNotEmpty() || note.reason.isNotEmpty())
+                    append("detail ").append(r.encode()).append('\t').append(note.title).append('\t').append(note.reason).append('\n')
+            }
+        }
 
         /**
          * Under "Not on the list": the address's host, subdomains too, without "www.". "Ask for

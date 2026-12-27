@@ -2,8 +2,12 @@ package com.example.allowlistbrowser
 
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.app.AlertDialog
 import android.app.Dialog
+import android.content.ActivityNotFoundException
+import android.content.Intent
 import android.graphics.Typeface
+import android.provider.Settings
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.TextUtils
@@ -22,12 +26,41 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.Window
 import android.widget.LinearLayout
 import android.widget.ScrollView
+import android.widget.Switch
 import android.widget.TextView
+import android.widget.Toast
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.PageExtractionController.ContentParams
 import com.example.allowlistbrowser.ReaderText.Block
 import com.example.allowlistbrowser.ReaderText.Run
+
+internal const val NEW_TAB_READER = "new-tab-reader"
+
+/** One preference, reachable from Browser settings and a long press on Reader in the menu. */
+internal fun newTabReaderSwitch(activity: Activity) = Switch(activity).apply {
+    text = "Open all new tabs in Reader view"
+    isChecked = Ui.prefs(activity).getBoolean(NEW_TAB_READER, false)
+    textSize = 16f
+    setTextColor(Ui.INK)
+    minHeight = Ui.dp(activity, 48)
+    setOnCheckedChangeListener { _, on -> Ui.prefs(activity).edit().putBoolean(NEW_TAB_READER, on).apply() }
+}
+
+internal fun readerOptions(activity: Activity) {
+    val body = LinearLayout(activity).apply {
+        orientation = LinearLayout.VERTICAL
+        setPadding(Ui.dp(activity, 22), Ui.dp(activity, 8), Ui.dp(activity, 22), 0)
+        addView(newTabReaderSwitch(activity))
+        addView(TextView(activity).apply {
+            text = "Reader opens when the first page in a new tab has reading text. Close Reader to use the original page."
+            textSize = 14f
+            setTextColor(Ui.GREY)
+        })
+    }
+    AlertDialog.Builder(activity).setTitle("Reader view").setView(ScrollView(activity).apply { addView(body) })
+        .setPositiveButton("Done", null).show()
+}
 
 /**
  * A local reading view of the active document, with no new requests to the page. Drawn in the
@@ -49,14 +82,25 @@ internal class ReaderView(
     private val available: () -> Boolean,
 ) {
     private var dialog: Dialog? = null
+    private var cancelled = false
+    private var visitingSpeechSettings = false
     private fun dp(v: Int) = Ui.dp(activity, v)
 
     /** The page as read: blocks, the page's body text size (px), and the block that was showing. */
     private class Page(val blocks: List<Block>, val basePx: Float, val at: Int)
 
+    fun show(automatic: Boolean = false) {
+        if (!automatic) return showPage(null)
+        ports.afterLoad(session, url, "automaticReader", current = { !cancelled && available() },
+            ready = { activity.hasWindowFocus() }) { answer ->
+            val page = parse(answer) ?: return@afterLoad
+            if (page.blocks.isNotEmpty()) showPage(page)
+        }
+    }
+
     // This view owns the use of GeckoView's experimental extraction API.
     @SuppressLint("UnsafeOptInUsageError")
-    fun show() {
+    private fun showPage(initial: Page?) {
         if (!available()) return
         val prefs = Ui.prefs(activity)
         var size = prefs.getInt(SIZE_PREF, ReaderText.DEFAULT_SP).coerceIn(ReaderText.MIN_SP, ReaderText.MAX_SP)
@@ -74,16 +118,19 @@ internal class ReaderView(
             this.text = title
             setTypeface(typeface, Typeface.BOLD)
             setTextColor(Ui.INK)
-            maxLines = 3
+            maxLines = headingLines()
             ellipsize = TextUtils.TruncateAt.END
             setPadding(dp(18), dp(16), dp(18), dp(8))
         }
         val scroll = ScrollView(activity).apply { addView(text) }
+        val speak = Ui.button(activity, "Read aloud") {}.apply { isEnabled = false }
+        val speech = ReaderSpeechBar(activity, text, scroll, speak, ::openSpeechSettings)
 
         /** Show [p] at the current size, keeping [keepOffset] (a place in the text) at the top. */
         fun draw(p: Page, keepOffset: Int?) {
             text.textSize = size.toFloat()
-            text.text = styled(p, size)
+            text.setText(styled(p, size), TextView.BufferType.SPANNABLE)
+            speech.restoreHighlight()
             val offset = keepOffset ?: p.at.takeIf { it > 0 }?.let { blockStart(p, it) } ?: return
             text.post {
                 val layout = text.layout ?: return@post
@@ -111,20 +158,21 @@ internal class ReaderView(
         // Size at the start, Close at the far end: apart, so a size tap can't close the reader.
         val bar = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
-            setPadding(dp(12), dp(8), dp(12), dp(12))
-            for (b in listOf(smaller, larger)) {
-                b.minWidth = 0; b.minimumWidth = dp(56)
-                addView(b, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (b === larger) marginStart = dp(8) })
+            setPadding(dp(8), dp(8), dp(8), dp(10))
+            for (b in listOf(smaller, larger, speak, close)) {
+                b.minWidth = 0
+                b.minimumWidth = 0
+                b.setPadding(dp(3), dp(4), dp(3), dp(4))
+                val weight = when (b) { speak -> 1.85f; close -> 1.3f; else -> 1f }
+                addView(b, LinearLayout.LayoutParams(0, WRAP_CONTENT, weight).apply { if (b !== smaller) marginStart = dp(6) })
             }
-            addView(View(activity), LinearLayout.LayoutParams(0, 1, 1f))
-            close.minWidth = 0; close.minimumWidth = dp(88)
-            addView(close, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(16) })
         }
         val column = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             addView(heading, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(View(activity).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
+            addView(speech, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(bar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
 
@@ -133,7 +181,10 @@ internal class ReaderView(
         // (posted, so nothing changes in the middle of a layout pass).
         val decor = activity.window.decorView
         val refit = View.OnLayoutChangeListener { _, l, t, r, b, oldL, oldT, oldR, oldB ->
-            if (r - l != oldR - oldL || b - t != oldB - oldT) decor.post(::fit)
+            if (r - l != oldR - oldL || b - t != oldB - oldT) decor.post {
+                heading.maxLines = headingLines()
+                fit()
+            }
         }
         dialog = Dialog(activity).apply {
             requestWindowFeature(Window.FEATURE_NO_TITLE)
@@ -141,6 +192,7 @@ internal class ReaderView(
             // The app's paper: white in Light, black in Pure Black (outlined there, so its edge shows).
             window?.setBackgroundDrawable(Ui.rounded(activity, Ui.PAPER, radius = 16, stroke = if (Ui.black) Ui.LINE else null))
             setOnDismissListener {
+                speech.stop()
                 text.removeCallbacks(timeout)
                 decor.removeOnLayoutChangeListener(refit)
                 dialog = null
@@ -149,6 +201,12 @@ internal class ReaderView(
         }
         fit()
         decor.addOnLayoutChangeListener(refit)
+        if (initial != null) {
+            page = initial
+            draw(initial, null)
+            speak.isEnabled = true
+            return
+        }
         text.postDelayed(timeout, 6_000)
 
         fun plainExtraction() {
@@ -156,7 +214,9 @@ internal class ReaderView(
                 if (dialog == null) return@accept
                 if (!available()) { dismiss(); return@accept }
                 text.removeCallbacks(timeout)
-                text.text = content?.trim()?.take(160_000)?.takeIf(String::isNotEmpty) ?: UNAVAILABLE
+                text.setText(content?.trim()?.take(160_000)?.takeIf(String::isNotEmpty) ?: UNAVAILABLE,
+                    TextView.BufferType.SPANNABLE)
+                speak.isEnabled = text.text != UNAVAILABLE
             }, {
                 if (dialog != null) {
                     text.removeCallbacks(timeout)
@@ -172,6 +232,7 @@ internal class ReaderView(
             text.removeCallbacks(timeout)
             page = read
             draw(read, null)
+            speak.isEnabled = true
         }
     }
 
@@ -231,6 +292,9 @@ internal class ReaderView(
         return out
     }
 
+    // Leave room for the reading text and both control rows on short landscape displays.
+    private fun headingLines() = if (activity.resources.configuration.screenHeightDp < 480) 1 else 3
+
     /**
      * Wider than a standard dialog: the screen less 8 dp a side when upright, at most 720 dp on
      * wide screens (a readable line); 90% of the height.
@@ -241,7 +305,38 @@ internal class ReaderView(
         window.setLayout(minOf(m.widthPixels - dp(16), dp(720)), (m.heightPixels * .9f).toInt())
     }
 
-    fun dismiss() { dialog?.dismiss() }
+    private fun openSpeechSettings() {
+        // No extras, page address or text leave Reader with this intent.
+        for (action in listOf("com.android.settings.TTS_SETTINGS", Settings.ACTION_ACCESSIBILITY_SETTINGS)) {
+            try {
+                activity.startActivity(Intent(action).setPackage("com.android.settings"))
+                visitingSpeechSettings = true
+                return
+            } catch (_: ActivityNotFoundException) {
+                // Some phones group speech settings under Accessibility.
+            } catch (_: SecurityException) {
+                // Some system panels are private to the phone's Settings app.
+            }
+        }
+        Toast.makeText(activity, "Open Text-to-speech output in your phone’s settings.", Toast.LENGTH_LONG).show()
+    }
+
+    /** The voice engine has already been released for this trip. Keep the paused place in memory. */
+    fun onStop() {
+        if (!visitingSpeechSettings) dismiss()
+    }
+
+    fun onResume() {
+        if (!visitingSpeechSettings) return
+        visitingSpeechSettings = false
+        if (!available()) dismiss()
+    }
+
+    fun dismiss() {
+        cancelled = true
+        visitingSpeechSettings = false
+        dialog?.dismiss()
+    }
 
     private companion object {
         private const val PREPARING = "Preparing reader view…"

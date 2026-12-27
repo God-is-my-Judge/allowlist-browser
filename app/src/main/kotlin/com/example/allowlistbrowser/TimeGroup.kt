@@ -67,13 +67,31 @@ data class TimeWindow(val days: Set<DayOfWeek>, val start: LocalTime, val stop: 
     }
 }
 
-data class TimeGroup(val name: String, val windows: List<TimeWindow>) {
+/** An explicit pause with no end time lasts until the trusted partner resumes this group. */
+data class GroupPause(val until: Instant?) {
+    fun activeAt(at: Instant) = until == null || at < until
+}
+
+data class TimeGroup(
+    val name: String, val windows: List<TimeWindow>, val limit: DailyLimit? = null, val pause: GroupPause? = null,
+) {
+    // Switching a limit off keeps the group's membership and fields for later.
+    val activeLimit get() = limit?.takeIf { it.enabled }
     internal val weekMinutes by lazy { windows.flatMap { it.weekMinutes() }.filterNot { it.isEmpty() } }
 
     fun isOpen(now: LocalDateTime): Boolean {
+        if (windows.isEmpty()) return limit != null
         val minute = now.weekMinute()
         return weekMinutes.any { minute in it }
     }
+
+    // Only access grants can be paused. Timed blocks always use the saved weekly hours.
+    fun pausedAt(now: ZonedDateTime) = pause?.activeAt(now.toInstant()) == true
+    fun grantsAccess(now: ZonedDateTime) = !pausedAt(now) && isOpen(now.toLocalDateTime())
+
+    /** A continuous or minutes-only group has no closing boundary. Offer the next local midnight. */
+    fun pauseEnd(now: ZonedDateTime): ZonedDateTime? = if (!grantsAccess(now)) null
+        else nextOpening(now) ?: now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
 
     /** Adjacent and overlapping windows count as a single stretch of access. */
     fun nextOpening(after: ZonedDateTime): ZonedDateTime? =
@@ -85,7 +103,8 @@ data class TimeGroup(val name: String, val windows: List<TimeWindow>) {
         if (name.isBlank() || name != name.trim() || name.length > 80 || name.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
             return "Enter a group name of 1 to 80 characters on one line."
         }
-        if (windows.isEmpty()) return "Add at least one time window."
+        if (windows.isEmpty() && limit == null) return "Add a time window or set a daily limit."
+        limit?.problem()?.let { return it }
         return windows.firstNotNullOfOrNull { it.problem() }
     }
 }

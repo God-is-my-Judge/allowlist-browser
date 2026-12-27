@@ -1,7 +1,12 @@
 package com.example.allowlistbrowser
 
+import java.time.Instant
 import java.time.LocalDateTime
 import java.time.ZonedDateTime
+
+internal fun Allowlist.Address.isYouTubeShort() =
+    (host == "youtube.com" || host.endsWith(".youtube.com")) &&
+        rest.substringBefore('?').substringBefore('#').trimStart('/').substringBefore('/') == "shorts"
 
 class TimedEntries(val group: TimeGroup, private val sites: Allowlist, private val pages: Pages) {
     fun matches(address: Allowlist.Address) = sites.allows(address) || pages.restricts(address)
@@ -41,7 +46,17 @@ class Policy(
     private val timedBlocks: List<TimedEntries> = emptyList(),
     private val generalAccess: TimeGroup? = null,
     private val pause: GeneralAccessPause = GeneralAccessPause.None,
+    private val limits: DailyLimits? = null,
+    private val youtubeFocus: Boolean = false,
+    blockUntil: Map<Pages.Page, Instant> = emptyMap(),
+    siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
 ) {
+    private val temporary = buildList<Pair<Instant, (Allowlist.Address) -> Boolean>> {
+        for ((end, entries) in blockUntil.entries.groupBy({ it.value }, { it.key }))
+            add(end to Pages(entries)::restricts)
+        for ((end, entries) in siteBlockUntil.entries.groupBy({ it.value }, { it.key }))
+            add(end to Allowlist(entries)::allows)
+    }
     private val companions = Allowlist(pages.companions() + Pages.companionsOfSites(sites.entries))
     private val companionPages = Pages(pages.companionPages() + Pages.companionPagesOfSites(sites.entries))
 
@@ -56,7 +71,9 @@ class Policy(
     private fun pageProblem(address: Allowlist.Address, at: ZonedDateTime?): String? {
         return restriction(address, at) ?: when {
             isListed(address) || generalIsOpen(at) -> null
-            generalAccess != null && at != null && pause.activeAt(at.toInstant()) -> "General access is paused."
+            generalAccess != null && at != null && (pause.activeAt(at.toInstant()) || generalAccess.pausedAt(at)) ->
+                "General access is paused."
+            generalLimitReached(at) -> "Daily time limit reached."
             generalAccess != null -> "Outside general access hours."
             else -> "Not on the list."
         }
@@ -73,8 +90,11 @@ class Policy(
         return isListed(address) && restriction(address, time()) == null
     }
 
+    private fun generalLimitReached(at: ZonedDateTime?) =
+        generalAccess != null && at != null && limits?.generalReached(at.toLocalDate()) == true
+
     private fun generalIsOpen(at: ZonedDateTime?) = at != null &&
-        generalAccess?.isOpen(at.toLocalDateTime()) == true && !pause.activeAt(at.toInstant())
+        generalAccess?.grantsAccess(at) == true && !pause.activeAt(at.toInstant()) && !generalLimitReached(at)
 
     fun generalAccessOpen() = generalIsOpen(time())
 
@@ -85,26 +105,60 @@ class Policy(
         val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
         val at = time() ?: return null
         if (pageProblem(address, at) == null) return null
+        return boundaries(address, at).firstOrNull { pageProblem(address, it) == null }?.toLocalDateTime()
+    }
+
+    /** End a one-time block only at a real reopening of this page. An unrelated general
+     * access window, or a second window overlapping the current one, is not a reopening. */
+    fun nextScheduledOpening(url: String): ZonedDateTime? = pauseEnd(url, midnightForListed = false)
+
+    /** A listed page with uninterrupted access can still take a break for the rest of today.
+     * Never borrow an unrelated general access window or replace a live restriction. */
+    internal fun pauseEnd(url: String, midnightForListed: Boolean = true): ZonedDateTime? {
+        val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
+        val at = now()
+        if (pageProblem(address, at) != null) return null
+        return boundaries(address, at).firstOrNull {
+            pageProblem(address, it.minusNanos(1)) != null && pageProblem(address, it) == null
+        } ?: if (midnightForListed && isListed(address)) at.toLocalDate().plusDays(1).atStartOfDay(at.zone) else null
+    }
+
+    private fun boundaries(address: Allowlist.Address, at: ZonedDateTime): List<ZonedDateTime> {
         val groups = (timed + timedBlocks).filter { it.matches(address) }.map { it.group } +
-            listOfNotNull(generalAccess.takeUnless { pause == GeneralAccessPause.Manual || pause == GeneralAccessPause.UntilPin })
+            listOfNotNull(generalAccess.takeUnless { isListed(address) || pause == GeneralAccessPause.Manual || pause == GeneralAccessPause.UntilPin })
         val opening = (pause as? GeneralAccessPause.UntilOpening)?.opening?.atZone(at.zone)
-        val candidates = scheduleBoundaries(groups, at) + listOfNotNull(opening?.takeIf { it.isAfter(at) })
-        return candidates.sorted().firstOrNull { pageProblem(address, it) == null }?.toLocalDateTime()
+        val outOfTime = limits?.reached(address, at.toLocalDate()) == true || (!isListed(address) && generalLimitReached(at))
+        val reset = if (outOfTime) at.toLocalDate().plusDays(1).atStartOfDay(at.zone) else null
+        val expiries = temporary.mapNotNull { (end, matches) ->
+            if (end > at.toInstant() && matches(address)) end.atZone(at.zone) else null
+        }
+        val resumes = groups.mapNotNull { it.pause?.until?.atZone(at.zone) }.filter { it.isAfter(at) }
+        return (scheduleBoundaries(groups, at) + listOfNotNull(opening?.takeIf { it.isAfter(at) }, reset) + expiries + resumes).sorted()
     }
 
     /** A restriction takes precedence over every matching allow rule. */
-    fun restriction(url: String): String? =
-        Allowlist.parseAddress(url, assumeHttps = false)?.let { restriction(it) }
-
-    private fun restriction(address: Allowlist.Address, at: ZonedDateTime? = time()): String? {
-        if (blockedSites.allows(address) || blockedPages.restricts(address)) return "On the block list."
-        val wall = at?.toLocalDateTime() ?: return null
-        if (timedBlocks.any { it.matches(address) && it.group.isOpen(wall) }) return "On the block list during these hours."
-        val closed = timed.firstOrNull { it.matches(address) && !it.group.isOpen(wall) }
-        return closed?.let { "Outside the hours for ${it.group.name}." }
+    fun restriction(url: String): String? {
+        val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
+        val at = time()
+        return restriction(address, at) ?: "Daily time limit reached.".takeIf { generalLimitReached(at) && !isListed(address) }
     }
 
-    private fun time() = if (timed.isEmpty() && timedBlocks.isEmpty() && generalAccess == null) null else now()
+    private fun restriction(address: Allowlist.Address, at: ZonedDateTime? = time()): String? {
+        if (youtubeFocus && address.isYouTubeShort()) {
+            return "YouTube Shorts are hidden in Admin › Site rules."
+        }
+        if (blockedSites.allows(address) || blockedPages.restricts(address)) return "On the block list."
+        val wall = at?.toLocalDateTime() ?: return null
+        if (temporary.any { (end, matches) -> at.toInstant() < end && matches(address) })
+            return "Temporarily on the block list."
+        if (limits?.reached(address, wall.toLocalDate()) == true) return "Daily time limit reached."
+        if (timedBlocks.any { it.matches(address) && it.group.isOpen(wall) }) return "On the block list during these hours."
+        val closed = timed.firstOrNull { it.matches(address) && !it.group.grantsAccess(at) }?.group ?: return null
+        return if (closed.pausedAt(at)) "${closed.name} is paused." else "Outside the hours for ${closed.name}."
+    }
+
+    private fun time() = if (timed.isEmpty() && timedBlocks.isEmpty() && generalAccess == null && limits == null &&
+        temporary.isEmpty()) null else now()
 
     /**
      * A part of a page. [top] is the address of the page in the tab, when known: hosts allowed for

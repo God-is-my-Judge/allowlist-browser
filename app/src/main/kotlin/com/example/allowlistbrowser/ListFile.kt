@@ -45,15 +45,17 @@ object ListFile {
     data class Contents(
         val lists: List<Part>, val requests: List<Request>, val unreadable: Int,
         val bookmarks: List<Bookmark> = emptyList(),
+        val details: Map<Request, RequestInfo> = emptyMap(),
     )
 
     fun encode(
         inEffect: Settings?, waiting: Settings?, requests: List<Request>, date: String, version: String,
         bookmarks: List<Bookmark> = emptyList(),
+        details: Map<Request, RequestInfo> = emptyMap(),
     ): String = buildString {
         append("# Allowlist Browser: a saved list\n\n")
         append("Saved on $date, from version $version.\n\n")
-        append("To use it: open **Settings & More › Allowlist › Backup**, tap **Import a copy**, choose this file, and enter the PIN. ")
+        append("To use it: open **Settings › Allowlist › Backup**, tap **Import a copy**, choose this file, and enter the PIN. ")
         append("Each list below can be edited by hand, one entry per line (`site`, `page`, `also`, `home` and the switches).")
         if (bookmarks.isNotEmpty()) append(" Bookmarks are one per line too: the address, a space, then the name.")
         append('\n')
@@ -64,7 +66,7 @@ object ListFile {
         }
         inEffect?.let { block(IN_EFFECT, it.encode()) }
         waiting?.let { block(WAITING, it.encode()) }
-        if (requests.isNotEmpty()) block(REQUESTS, Request.encode(requests))
+        if (requests.isNotEmpty()) block(REQUESTS, Request.encode(requests, details))
         if (bookmarks.isNotEmpty()) block(BOOKMARKS, encodeBookmarks(bookmarks), kind = "bookmarks")
     }
 
@@ -83,13 +85,14 @@ object ListFile {
     fun decode(text: String): Contents {
         val lists = mutableListOf<Part>()
         val requests = mutableListOf<Request>()
+        val details = linkedMapOf<Request, RequestInfo>()
         val bookmarks = mutableListOf<Bookmark>()
         var unreadable = 0
         var heading = ""
         var block: StringBuilder? = null
         var isBookmarks = false
         for (raw in text.lines()) {
-            val line = raw.trimEnd()
+            val line = if (block != null && raw.startsWith("detail ")) raw else raw.trimEnd()
             when {
                 block == null && line.startsWith("## ") -> heading = line.removePrefix("## ").trim()
                 block == null && line.trim() == "```allowlist" -> { block = StringBuilder(); isBookmarks = false }
@@ -97,7 +100,10 @@ object ListFile {
                 block != null && line.trim() == "```" -> {
                     val body = block.toString()
                     if (isBookmarks) bookmarks += decodeBookmarks(body)
-                    else if (heading.equals(REQUESTS, ignoreCase = true)) requests += Request.decode(body)
+                    else if (heading.equals(REQUESTS, ignoreCase = true)) {
+                        requests += Request.decode(body)
+                        details += RequestInfo.decode(body)
+                    }
                     else Settings.decode(body)?.let { lists += Part(heading.ifEmpty { "List" }, it) } ?: unreadable++
                     block = null
                 }
@@ -105,7 +111,7 @@ object ListFile {
             }
         }
         if (block != null) unreadable++                    // a block that never ends
-        return Contents(lists, requests.distinct(), unreadable, bookmarks.distinctBy { it.url })
+        return Contents(lists, requests.distinct(), unreadable, bookmarks.distinctBy { it.url }, details)
     }
 
     /** "5 sites, 1 page" */

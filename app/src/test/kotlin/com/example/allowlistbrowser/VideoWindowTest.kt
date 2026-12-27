@@ -28,6 +28,15 @@ class VideoWindowTest {
         assertFalse(VideoWindow.landscape(null))
     }
 
+    @Test fun appSwitchCanReportPipWhileTheWindowStillFillsTheScreen() {
+        // The first layout after entering PiP can still be the size of the outgoing player.
+        assertTrue(VideoWindow.isFullSize(864, 1728, 864, 1728))
+        assertTrue("system bars visible", VideoWindow.isFullSize(864, 1560, 864, 1728))
+        assertTrue("rotated", VideoWindow.isFullSize(1728, 864, 864, 1728))
+        assertFalse("first small layout", VideoWindow.isFullSize(505, 284, 864, 1728))
+        assertFalse("upright video", VideoWindow.isFullSize(284, 505, 864, 1728))
+    }
+
     @Test fun aVideoShownWholeSitsCentredInThePage() {
         assertEquals("a 16:9 video in a wide phone screen: bars at the sides",
             VideoWindow.Box(240, 0, 2160, 1080), VideoWindow.videoInPage(2400 to 1080, 1920 to 1080))

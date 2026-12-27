@@ -40,8 +40,8 @@ android {
     defaultConfig {
         minSdk = 26          // Android 8.0
         targetSdk = 37
-        versionCode = 83
-        versionName = "0.9.58"
+        versionCode = 88
+        versionName = "0.9.63"
         buildConfigField("String", "SAFE_BROWSING_KEY", "\"$safeBrowsingKey\"")
     }
 
@@ -137,6 +137,49 @@ abstract class BundlePrivacyPolicy : DefaultTask() {
 val bundlePrivacyPolicy = tasks.register<BundlePrivacyPolicy>("bundlePrivacyPolicy") {
     policy.set(rootProject.layout.projectDirectory.file("privacy.html"))
 }
+
+// The YouTube focus option breaks quietly whenever YouTube changes its pages, so every build checks
+// it against live YouTube in a throwaway headless Chromium (src/test/js/youtube-focus.test.cjs).
+// A broken option fails the build. Deliberately has no outputs: it runs even when the APK is
+// up to date.
+//  - Signing (tools/sign-release.sh) sets REQUIRE_LIVE_YOUTUBE=1: then a check that can't run
+//    (no Node, no Chromium, offline) fails too, and a pass is recorded in
+//    build/youtube-check/passed-<version>, which the release script needs before it publishes.
+//  - Otherwise a check that can't run only warns, so the project builds without Node or Chromium.
+//  - -PskipYouTubeCheck (tools/sign-release.sh --skip-youtube-check) skips it: for a test build
+//    while YouTube is broken. Nothing is recorded, so that build can't be published.
+val skipYouTubeCheck = providers.gradleProperty("skipYouTubeCheck").isPresent
+val requireYouTubeCheck = System.getenv("REQUIRE_LIVE_YOUTUBE") == "1"
+val nodeOnPath = (System.getenv("PATH") ?: "").split(File.pathSeparator)
+    .any { File(it, "node").canExecute() || File(it, "node.exe").canExecute() }
+val youTubeCheckRecord = layout.buildDirectory.file("youtube-check/passed-${android.defaultConfig.versionName}")
+val checkYouTubeFocus = tasks.register<Exec>("checkYouTubeFocus") {
+    // Plain values only in the conditions and actions, for the configuration cache.
+    val require = requireYouTubeCheck
+    val skip = skipYouTubeCheck
+    val hasNode = nodeOnPath
+    val record = youTubeCheckRecord.get().asFile
+    onlyIf("not skipped with -PskipYouTubeCheck") { !skip }
+    onlyIf("Node is installed, or signing requires the check") {
+        hasNode || require || run { System.err.println("WARNING: YouTube focus check skipped: Node isn't installed."); false }
+    }
+    workingDir(projectDir)
+    // A release build can have signing credentials in its environment. Keep them out of the probe.
+    setEnvironment(environment.filterKeys { it in setOf(
+        "HOME", "PATH", "TMPDIR", "TMP", "TEMP", "LANG", "LC_ALL", "USERPROFILE", "SystemRoot",
+        "CHROME_BIN", "CHROME_DEVEL_SANDBOX", "REQUIRE_LIVE_YOUTUBE", "ALLOWLIST_OFFLINE"
+    ) })
+    commandLine("node", "src/test/js/youtube-focus.test.cjs")
+    if (gradle.startParameter.isOffline) environment("ALLOWLIST_OFFLINE", "1")
+    doFirst {
+        record.delete()
+        if (require && !hasNode) throw GradleException(
+            "The YouTube focus check needs Node to sign a release. Install Node, or skip the check " +
+            "for a test build with tools/sign-release.sh --skip-youtube-check.")
+    }
+    doLast { if (require) record.apply { parentFile.mkdirs(); writeText("live YouTube check passed\n") } }
+}
+tasks.named("preBuild") { dependsOn(checkYouTubeFocus) }
 
 androidComponents {
     onVariants { variant ->

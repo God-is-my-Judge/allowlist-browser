@@ -21,6 +21,6 @@ internal enum class AddressSearch(val label: String, private val endpoint: Strin
 
     companion object {
         const val PREF = "address-search"
-        fun from(saved: String?) = entries.firstOrNull { it.name == saved } ?: OFF
+        fun from(saved: String?) = if (saved == null) BRAVE else entries.firstOrNull { it.name == saved } ?: OFF
     }
 }

@@ -1,7 +1,7 @@
 # Verses for Allowlist Browser
 
 The new-tab page and the reminders show these, taking turns between the translations.
-Use this file as a template for the passages you want to display. Import your selection from Settings & More › Browser.
+Use this file as a template for the passages you want to display. Import your selection from Settings › Browser.
 Quote the published wording and follow each publisher’s quotation terms.
 
 - `## CSB` starts a translation: its code as Blue Letter Bible uses it (CSB, LSB, KJV, ESV…).

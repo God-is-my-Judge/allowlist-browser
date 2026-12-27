@@ -10,9 +10,9 @@
 // holds it in a smaller box; fill.css does the rest. It tells the app that video's picture size, so the small window can take
 // its shape. On an upright screen, a video that isn't zoomed is placed by the browser, not the player:
 // centred, or a wide one at the top (Settings › Browser › Video). YouTube, entering full screen with
-// the phone kept upright, left it where its smaller player had been, at the top. It reads nothing
-// else and sends nothing else, except one number: how much of the picture's height is black bars
-// built into it (see measure()).
+// the phone kept upright, left it where its smaller player had been, at the top. The only other
+// measurement sent is the share of black bars in the picture (see measure()). On YouTube we also
+// fit its controls and captions to this layout locally (youtube-player.js).
 'use strict';
 
 (() => {
@@ -25,6 +25,10 @@
   let fill = false;
   let pip = false;
   let top = false;
+  let back = -15;
+  let forward = 0;
+  const youtube = typeof location !== 'undefined' && /(^|\.)youtube(?:-nocookie)?\.com$/i.test(location.hostname)
+    ? youtubePlayer() : null;
   let marked = null;
   let placed = null;
   let placedAt = '';
@@ -170,6 +174,7 @@
       if (placed) placed.setAttribute(PLACE, at);
     }
     placePath = remark(PLACE_PATH, placePath, place ? line(place).slice(1) : []);
+    youtube?.update(pip ? null : video, at, back, forward);
   }
 
   // Moves a mark from one set of elements to another, unless it's the same set.
@@ -216,6 +221,8 @@
       fill = m.fill;
       pip = m.pip === true;
       top = m.top === true;
+      back = m.back === 0 || m.back === -30 ? m.back : -15;
+      forward = m.forward === 15 || m.forward === 30 ? m.forward : 0;
       if (!document.fullscreenElement && !pip) { disconnect(); return; } // the window closed after full screen ended
       apply();
       if (wasPip && !pip) remeasure();

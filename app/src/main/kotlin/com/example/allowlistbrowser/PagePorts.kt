@@ -2,6 +2,7 @@ package com.example.allowlistbrowser
 
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import org.json.JSONObject
 import org.mozilla.geckoview.GeckoSession
 import org.mozilla.geckoview.WebExtension
@@ -24,6 +25,7 @@ internal class PagePorts {
             ports[session] = port
             port.setDelegate(object : WebExtension.PortDelegate {
                 override fun onPortMessage(message: Any, port: WebExtension.Port) {
+                    if (ports[session] !== port) return
                     val m = message as? JSONObject ?: return
                     waiting.remove(m.optInt("id", -1))?.invoke(m)
                 }
@@ -37,12 +39,40 @@ internal class PagePorts {
 
     fun forget(session: GeckoSession) { ports.remove(session) }
 
+    /** Load completion, the document_idle port and a site's rendered article can arrive in any
+     * order. Retry briefly, only for this same document. Never retry an explicit refusal. */
+    fun afterLoad(
+        session: GeckoSession, url: String, what: String, current: () -> Boolean,
+        ready: () -> Boolean = { true }, done: (JSONObject) -> Unit,
+    ) {
+        val deadline = SystemClock.elapsedRealtime() + 8_000
+        val delays = longArrayOf(if (what == "automaticReader") 140 else 0, 200, 400, 800, 1_500, 2_500)
+        fun valid() = current() && SystemClock.elapsedRealtime() < deadline
+        fun attempt(index: Int) {
+            if (index >= delays.size || !valid()) return
+            handler.postDelayed({
+                if (!valid()) return@postDelayed
+                if (!ready()) {
+                    attempt(index + 1)
+                    return@postDelayed
+                }
+                ask(session, what, 1_500) { reply ->
+                    if (!valid()) return@ask
+                    if (reply == null || !from(reply, url) || !ready() || reply.optBoolean("pending")) {
+                        attempt(index + 1)
+                    } else done(reply)
+                }
+            }, delays[index])
+        }
+        attempt(0)
+    }
+
     /**
      * Ask the page in [session] for [what] ("reader" or "text"). [done] hears the answer, or
      * null when there's no script on the page (it hasn't loaded yet, or can't run there), it
      * fails, or it's slower than [timeoutMs].
      */
-    fun ask(session: GeckoSession, what: String, timeoutMs: Long, done: (JSONObject?) -> Unit) {
+    fun ask(session: GeckoSession, what: String, timeoutMs: Long, link: String? = null, done: (JSONObject?) -> Unit) {
         val port = ports[session] ?: return done(null)
         val id = nextId++
         val timeout = Runnable { waiting.remove(id)?.invoke(null) }
@@ -52,7 +82,7 @@ internal class PagePorts {
         }
         handler.postDelayed(timeout, timeoutMs)
         try {
-            port.postMessage(JSONObject().put("id", id).put("ask", what))
+            port.postMessage(JSONObject().put("id", id).put("ask", what).put("link", link))
         } catch (e: Exception) {
             waiting.remove(id)
             handler.removeCallbacks(timeout)

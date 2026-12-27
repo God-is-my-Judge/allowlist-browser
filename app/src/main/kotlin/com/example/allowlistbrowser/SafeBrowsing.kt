@@ -1,7 +1,7 @@
 package com.example.allowlistbrowser
 
 /**
- * Google Safe Browsing. Each browser mode has its own switch in Settings & More › Browser ›
+ * Google Safe Browsing. Each browser mode has its own switch in Settings › Browser ›
  * Privacy ([pref]). By default it's off with Allowlist only (every site is one the list chose) and
  * on with general access (sites off the list can open then); a mode's saved choice wins ([on]).
  * Before the switch was split, one choice covered both modes; if it was used, both start from it.
@@ -99,7 +99,7 @@ object SafeBrowsing {
     /** In the general access confirmation, above a ticked box, before it turns on with general access. */
     const val WITH_GENERAL_ACCESS = "General access opens sites that aren't on the list, so a deceptive or harmful " +
         "one is more likely. Google Safe Browsing comes on with it, to warn before pages Google has reported. Untick " +
-        "to leave it off. Either way, it can be changed any time in Settings & More › Browser › Privacy."
+        "to leave it off. Either way, it can be changed any time in Settings › Browser › Privacy."
 
     /** The warning shown instead of a page Safe Browsing stopped. */
     fun warning(code: Int): String {
@@ -116,7 +116,7 @@ object SafeBrowsing {
         }
         return "$what The browser didn't open it.\n\n" +
             "Google can't guarantee its information is complete and error-free: some safe pages are reported by " +
-            "mistake. If you're sure this one is safe, Safe Browsing can be turned off in ⋮ › Settings & More › " +
+            "mistake. If you're sure this one is safe, Safe Browsing can be turned off in ⋮ › Settings › " +
             "Browser › Privacy."
     }
 }
