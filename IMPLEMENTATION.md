@@ -4,6 +4,18 @@ The choices this version makes. The purpose, values and requirements are in
 [CONCEPT.md](CONCEPT.md); anything here can be done differently without changing what the
 Allowlist Browser is.
 
+## Desktop display and suggested files
+
+`DesktopFrame` measures a wide 16:9 GeckoView only in the optional game view. A centered
+uniform scale fits inside the available space. Two fingers cancel the first touch and
+control a bounded transform. Android inverts the child matrix for one-finger game input.
+Rotation and fit belong to the live tab. A full-screen handoff carries those choices
+and suspends video cropping. Normal browsing retains Gecko's default input and layout.
+
+`SiteFiles` offers exact resource hosts after an Admin review. Selection produces ordinary
+`with` entries, with the same guard, block list, backup, and removal behavior as manual
+entries. Sites or pages must already be listed. Helpers cannot open pages or frames.
+
 ## Build checks for YouTube
 
 Every Android build runs `:app:checkYouTubeFocus` through `preBuild`, even when the APK
@@ -245,11 +257,36 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   minutes. Listed members still count during a general access pause. At the cutoff, `Policy` closes that
   route to general access while preserving unrelated listed pages and their helper hosts.
   An overlapping site and page can belong to different groups. Both restrictions apply.
-  `daily-time.txt` stores the local date, group IDs, totals and warning thresholds.
+  `daily-time.txt` stores the budget date and zone, group IDs, totals and warning thresholds.
+  On a zone change, first check for midnight in the previous zone, then carry remaining
+  consumption into the new local day. Legacy records use their date until the first save.
   The browser saves when leaving a group, at warnings and cutoff, and every 15 seconds during
   use. Elapsed time starts fresh after a process restart, with saved totals retained. The
   guard checks the current limits on each request. At cutoff the same session teardown as
   weekly hours stops media. The next opening accounts for both local midnight and weekly rules.
+  A saved date later than today's means the clock was ahead and has been put right: the totals stay.
+- **Settings during playback (0.9.65).** Settings notifies open browser activities on the main
+  thread after saving a list or pause or turning downloads off. Each activity flushes usage and
+  checks its open tabs, frames and download against the active rules and any tighter saved rules.
+  While Settings stays in front, `OpenPageAccess` also checks new guard requests against both
+  policies. The usual reload applies broader permissions and refreshes the engine filters.
+- **Replacing the list with a copy (0.9.65).** The confirmation lists what the copy changes
+  (`AdminReview.changes`, the same lines as Since last Admin login), since the file may be old or
+  edited by hand. A group with the same name keeps its limit ID (`Settings.keepingLimitIds`), so
+  the minutes used today still count. The PIN, today's minutes and the time zone aren't in a copy.
+- **Pages inside pages (0.9.65).** A video embedded in an article spends its own site's minutes and
+  follows its own site's hours. The guard's `embed.js` runs in every inner page and stays connected
+  (`EmbeddedPages`) while the list has any schedule. It reports when something in it plays, and
+  when it was tapped, scrolled or typed in within the last minute, so one that just sits in an
+  article costs nothing. `updateDailyTime` adds those addresses to the tab's own. When `Policy`
+  stops allowing the inner page (a limit, weekly hours, or Back bringing an old page out of memory),
+  `closeEmbedded` tells it to stop and go to about:blank, and the outer page stays. If it's still
+  there after three seconds the tab reloads, and the guard refuses that part.
+- **A blocked page's other addresses (0.9.65).** `Pages.restricts` compares paths without regard
+  to capitals and hosts through `SamePage.host`, which drops labels that only pick a version of a
+  site (www, m, mobile, touch, amp, old, new, np). A YouTube video is matched by its ID, wherever it is in
+  the address (watch, embed, live, shorts, youtu.be, youtube-nocookie.com, a playlist parameter).
+  Hours, limits and pauses on a page use the same test. Approvals don't: `Pages.allows` is exact.
 - **Group pauses.** A `group-pause` record holds a deadline in epoch milliseconds or
   `admin` for explicit resumption, followed by a tab and the group name. Pauses are
   attached to the group through edits and renames. `grantsAccess` checks the pause
@@ -260,14 +297,34 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   policy and the host-level proxy script. The engine guard checks each
   request against the current time when entries have assigned hours. Living tabs are checked at
   minute boundaries while the process runs, when Android reports a clock or time zone change, and
-  on return to the browser. The policy reads the time zone when it's made, so a clock or time zone
-  change makes it again first (0.9.52), and refused tabs say again when they open. Closing a restricted tab’s session stops playback and removes its
-  back/forward history. A new request is checked even if Android delayed a background timer.
-  The calendar schedule uses local wall time. The first-install wait and PIN retry delay retain
-  their elapsed-time clocks. Android display time changes can affect availability, including
-  when daylight-saving time skips or repeats an hour. The "next opening" hint follows the phone's
-  time zone: a boundary in a skipped hour moves to the first minute after the jump, and in a
-  repeated hour the first one counts.
+  on return to the browser. A new request is checked even if Android delayed a timer.
+  Closing a restricted tab stops playback and removes its back/forward history.
+- **Network time.** `BrowserClock` reads Android's network clock on API 33+ and keeps a
+  UTC sample with elapsedRealtime and the boot count. The same boot can reuse the sample
+  across process death. A missing boot count limits reuse to this process. A bounded HTTPS
+  HEAD to www.gstatic.com/generate_204 can supply a missing sample. No redirect is followed.
+  Until the first reading, scheduled access, pauses, timed blocks and authenticator approvals
+  stay restricted. The browser keeps daily totals untouched. The 48-hour wait and PIN retries
+  retain their independent elapsed clocks. This addresses ordinary phone setting changes.
+  The latest known time is kept across restarts. Android's network time isn't authenticated, so a
+  first reading after a restart from more than two minutes before it is refused, and the HTTPS check,
+  which is, decides (`TimeSample.wentBack`). A false time that runs ahead isn't caught.
+  If no reading arrives within four seconds of starting, the browser opens with timed entries
+  closed and restarts its engine once there is one.
+- **Time zone.** The fixed default copies Android's zone once. Detect once and Follow my
+  location request foreground coarse location and consult the bundled grid in `ZoneMap`.
+  The travel option checks with active schedules about every 30 minutes of foreground use.
+  Mock readings, stale fixes and ambiguous boxes keep the saved zone. Changing modes or
+  choosing another zone requires Admin and a single-use code when paired. Automatic travel
+  updates use the existing consent. No coordinates are stored by the app.
+  To regenerate the separate ODbL database, install pyshp 3 and rasterio 1.5, download
+  [timezones.shapefile.zip from 2026f](https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f)
+  and run `python3 tools/build-zone-map.py timezones.shapefile.zip`. See NOTICE.
+- **Proxy.** Gecko's startup PAC has no Android elapsed clock. `ProxyTime` corrects its Date
+  and uses UTC fields with the schedule zone's offset transitions. A significant display
+  clock change or a new schedule zone rebuilds it. The page and request checks independently
+  use elapsed time. A skipped hour advances to the next valid opening, and the first
+  occurrence of a repeated hour counts.
 - **Pause and resume (0.9.57):** anyone can pause general access from Settings, in one of
   three ways (`GeneralAccessPause`): **until the next opening** (offered while general access is
   open; general access returns at the group's next scheduled opening, `UntilOpening`), **until PIN
@@ -288,6 +345,10 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   Back discards it.
   Admin › Site rules has the same switch. A file from the page in front of the person that won't
   save says why (`BrowserDownloads.offer`).
+  The same schedule checks that close pages cancel pending confirmations and transfers. A worker
+  checks `DownloadAccess` on both sides of each read. The main thread checks access again before
+  publishing a result. Cancellation lasts for that request, even if the site later reopens.
+  The first `DownloadFiles` for each directory in a process clears abandoned staging files.
 - **Load bar:** `LoadBar` draws the bar; MainActivity says what it stands for. A load asked for in
   the current tab (typed, bookmark, History, a link opening a new tab) shows at once at
   `LoadBar.REQUESTED` (15%), and the bar shows its address, before the engine's first report.
@@ -380,7 +441,9 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   names the group for wider browsing. `recent-allow` and `recent-block` record list order.
   Older copies without these fields still load.
 - **Scoped extras and companions:** hosts allowed only for a listed site's or page's parts
-  (`with` lines), and known media hosts for some sites (for example Bandcamp's bcbits.com).
+  (`with` lines), and known media hosts for some sites (Bandcamp's bcbits.com and,
+  from 0.9.65, YouTube's googlevideo.com, without which its videos only spin). A block on the
+  companion still wins. An authenticator code can approve YouTube although it brings one.
 - **Helpers are for parts only (0.9.52):** Also allow, a page's own helpers, companions, and any
   host with "Block pictures, scripts and styles from other sites" off never load a frame. A page
   shown inside a page can be browsed inside its box, so it's a page: its host must be a site on
@@ -624,7 +687,9 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   `Pages.COMPANION_PAGES` gives a site a path on another host, for parts only: never a page, never
   a frame, and not the rest of the host. YouTube, as a site or a single page on the list, gets that
   path. `Settings.allHosts` adds the host for the connection rules, as for reCAPTCHA. Tested: with it,
-  a video played on past 1:37; without, the error within 80 seconds.
+  a video played on past 1:37; without, the error within 80 seconds. Embedded in another site, the
+  player makes the check at `jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa` instead; refused,
+  it stopped after 45 seconds, and allowed the same way (0.9.65) it played for the whole test.
 - **Where a full-screen video sits (0.9.48):** on an upright screen (the phone kept upright,
   auto-rotate off), a video that isn't zoomed to fill or in the small window is placed by the
   browser: `fill.js` marks it `data-allowlist-place` ("centre", or "top" for a wide one when
@@ -794,7 +859,7 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
 |---|---|
 | `app/src/main/kotlin/com/example/allowlistbrowser/` | The app. The rule-deciding parts are plain Kotlin and unit-tested: `Allowlist`, `Pages`, `Policy`, `Settings`, `Pin`, `Waiting`, `ListFile`, `Requests`, `Verses`, `AddressText`; so are `FindPattern`, `ReaderText` and `Usage`/`StartOrder`. |
 | `CleanLink.kt`, `PageSelection.kt` | Copy clean link, and the menu over text selected on a page. |
-| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), Reader and Find across tabs (`page.js`), pure black backgrounds (`oled.js`, `oled.css`), cookie notices (`consent.js`, `consent.css`), zoom to fill (`fill.js`, `fill.css`), returning to Shorts (`shorts.js`) and video quality limits (`quality.js`). |
+| `app/src/main/assets/guard/` | The guard WebExtension (`guard.js`), Reader and Find across tabs (`page.js`), pure black backgrounds (`oled.js`, `oled.css`), cookie notices (`consent.js`, `consent.css`), zoom to fill (`fill.js`, `fill.css`), pages inside pages (`embed.js`), returning to Shorts (`shorts.js`) and video quality limits (`quality.js`). |
 | `app/src/main/assets/verses/verses.md` | The built-in verses. |
 | `app/src/main/assets/notices/` | About text and the engine's licence notices. The privacy policy is added at build time from `privacy.html` (one copy for the web page and the app). |
 | `app/src/test/` | Kotlin unit tests and the guard tests (`node --test app/src/test/js/*.test.cjs`). |

@@ -32,6 +32,15 @@ result. Those parts stay under their own licences; the rest stays under this one
 
 Not covered by that licence:
 
+- The separate zone database app/src/main/assets/zone-map.bin is adapted from Timezone
+  Boundary Builder 2026f. © OpenStreetMap contributors and Timezone Boundary Builder
+  contributors. It is available under the Open Database License (ODbL) 1.0.
+  https://www.openstreetmap.org/copyright
+  https://opendatacommons.org/licenses/odbl/1-0/
+  https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f
+  The unencrypted database is included in the source tree and in the APK at
+  assets/zone-map.bin. See tools/build-zone-map.py for the conversion.
+
 - app/src/main/assets/verses/verses.md: Bible text quoted under each publisher's terms.
   Scripture quotations marked CSB have been taken from the Christian Standard Bible®, Copyright
   © 2017 by Holman Bible Publishers. Used by permission. Christian Standard Bible® and CSB® are

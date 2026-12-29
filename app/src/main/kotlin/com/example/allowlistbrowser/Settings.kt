@@ -71,9 +71,9 @@ data class Settings(
 
     fun policy(
         pause: GeneralAccessPause = GeneralAccessPause.None,
-        zone: java.time.ZoneId = java.time.ZoneId.systemDefault(),
+        zone: java.time.ZoneId? = null,
         limits: DailyLimits? = null,
-        now: () -> java.time.ZonedDateTime = { java.time.ZonedDateTime.now(zone) },
+        now: () -> java.time.ZonedDateTime? = { ScheduleTime.now(zone ?: ScheduleTime.zone) },
     ): Policy =
         Policy(
             sites = sitesList(), resourcesToo = alsoAllowList(), blockOtherSites = blockOtherSites, pages = pagesList(),
@@ -129,7 +129,8 @@ data class Settings(
         is Request.Extra -> this
     }
 
-    fun withoutExpiredBlocks(at: Instant = Instant.now()): Settings {
+    fun withoutExpiredBlocks(at: Instant? = ScheduleTime.read()): Settings {
+        if (at == null) return this
         if (blockUntil.values.none { it <= at } && siteBlockUntil.values.none { it <= at } &&
             timeGroups.none { it.pause?.activeAt(at) == false }) return this
         return copy(
@@ -194,7 +195,8 @@ data class Settings(
         if (!userMayRemove) return false
         val group = group(hours[r.listKey]) ?: return true
         if (group.pause != null) return false
-        if (group.activeLimit == null) return true
+        // A weekly window can narrow a wider grant even when daily minutes are off.
+        if (group.activeLimit == null && group.windows.isEmpty()) return true
         if (generalAccessGroup != null) return false
         return when (r) {
             is Request.Site -> {
@@ -248,6 +250,19 @@ data class Settings(
     }
 
     /** During the first wait, a pending list can deny a starting entry but cannot open one. */
+    /**
+     * For a copy replacing [old]: a group with the same name keeps the limit ID it has here, so an
+     * older or edited copy doesn't give back minutes already used today.
+     */
+    fun keepingLimitIds(old: Settings): Settings {
+        val taken = timeGroups.mapNotNull { it.limit?.id }.toMutableSet()
+        return copy(timeGroups = timeGroups.map { group ->
+            val limit = group.limit
+            val id = old.timeGroups.firstOrNull { it.name.equals(group.name, ignoreCase = true) }?.limit?.id
+            if (limit == null || id == null || !taken.add(id)) group else group.copy(limit = limit.copy(id = id))
+        })
+    }
+
     fun withPendingBlocks(pending: Settings?): Settings = if (pending == null) this else copy(
         blockedSites = pending.blockedSites, blockedPages = pending.blockedPages, blockHours = pending.blockHours,
         blockUntil = pending.blockUntil, siteBlockUntil = pending.siteBlockUntil,
@@ -255,10 +270,11 @@ data class Settings(
     )
 
     fun accessStatus(
-        pause: GeneralAccessPause, at: java.time.ZonedDateTime = java.time.ZonedDateTime.now(), limits: DailyLimits? = null,
+        pause: GeneralAccessPause, at: java.time.ZonedDateTime? = ScheduleTime.now(), limits: DailyLimits? = null,
     ): String =
         when {
             generalAccessGroup == null -> "Allowlist only"
+            at == null -> "Allowlist only · waiting for network time"
             pause.activeAt(at.toInstant()) || group(generalAccessGroup)?.pausedAt(at) == true ->
                 "Allowlist only · general access paused"
             limits?.generalReached(at.toLocalDate()) == true -> "Allowlist only · daily limit reached"
@@ -307,8 +323,8 @@ data class Settings(
         is Request.Page -> {
             val scope = Pages(listOf(target.page))
             listsAddress(target.page.url) || pages.any { page ->
-                if (page.host != target.page.host) return@any false
                 if (Allowlist.parseAddress(page.url)?.let(scope::restricts) == true) return@any true
+                if (page.host != target.page.host) return@any false
                 // Two selectors can overlap without either containing the other, e.g. id=1 and part=2.
                 if (page.query.isEmpty() || target.page.query.isEmpty()) return@any false
                 val combined = Allowlist.parseAddress(page.url + "&" + target.page.query) ?: return@any false

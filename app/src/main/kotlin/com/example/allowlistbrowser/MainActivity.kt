@@ -105,6 +105,8 @@ class MainActivity : Activity() {
 
     private inner class Tab(val temporaryContext: String?, var desktop: Boolean) {
         val temporary get() = temporaryContext != null
+        var gameView = false
+        var rotation = DesktopRotation.PHONE
         val privateReports = PageReports()
         val connection = PageConnection()
         var session: GeckoSession? = null
@@ -167,6 +169,7 @@ class MainActivity : Activity() {
     private lateinit var store: Store
     private lateinit var settings: Settings
     private lateinit var policy: Policy
+    private val openAccess = OpenPageAccess { policy }
     private var generalPause: GeneralAccessPause = GeneralAccessPause.None
 
     private lateinit var root: FrameLayout
@@ -177,6 +180,7 @@ class MainActivity : Activity() {
     private var knownAddresses: List<String>? = null   // what the bar completes to, while it has the keyboard
     private var barAddress = ""                    // the address the bar stands for; shown whole while editing
     private lateinit var geckoView: GeckoView
+    private lateinit var desktopFrame: DesktopFrame
     private lateinit var notice: TextView          // "Not on the list", drawn natively, not as a web page
     private lateinit var noticePage: ScrollView    // the notice, with the "Ask for" buttons under it
     private lateinit var askBox: LinearLayout
@@ -201,6 +205,10 @@ class MainActivity : Activity() {
     private val cookieNotices by lazy { CookieNotices(this) }
     private val videoFill by lazy { VideoFill(this) { session, w, h, bars -> if (session != null) lentVideoShape(session, w to h, bars) } }
     private val videoQuality by lazy { VideoQuality(this) }
+    private val embedded = EmbeddedPages({ settings.hasSchedules() }) { session ->
+        // After this message, so a page that opened inside a closed one is settled first.
+        root.post { tabs.firstOrNull { it.session === session }?.let { closeEmbedded(it) }; dailyTimeChanged() }
+    }
     private val youtubeCaptions by lazy { YouTubeCaptions(Ui.prefs(this)) }
     private val pageSelection by lazy { PageSelection(this) { copyLink(it, clean = true) } }
     private var guardExtension: WebExtension? = null
@@ -258,21 +266,63 @@ class MainActivity : Activity() {
     private var scheduleQueued = false
     private val scheduleTick = Runnable { checkOpenTabs() }
     private var limits: DailyLimits? = null
+    private val closingEmbedded = mutableSetOf<GeckoSession>()
     private val dailyTick = Runnable { updateDailyTime() }
+    private var engineTime: ProxyTime? = null
+    private val retryTime = Runnable { checkTime() }
+    private val zoneFinder by lazy { ZoneFinder(this) }
+    private val travelCheck = Runnable { checkTravelZone() }
+    private var nextZoneCheck = 0L
+
+    private fun checkTravelZone() {
+        scheduleTimer.removeCallbacks(travelCheck)
+        if (!started || !settings.hasSchedules() || !BrowserClock.followsLocation(this) || !zoneFinder.permitted()) return
+        val now = SystemClock.elapsedRealtime()
+        if (now >= nextZoneCheck) {
+            nextZoneCheck = now + 30 * 60_000L
+            zoneFinder.detect { zone ->
+                if (!started || isDestroyed || isFinishing || !BrowserClock.followsLocation(this) ||
+                    zone == null || zone == ScheduleTime.zone) return@detect
+                updateDailyTime(flush = true)
+                if (BrowserClock.select(this, zone, true)) {
+                    store.review.changed("Schedule time zone updated from location")
+                    toast("Schedule time zone · " + zone.id)
+                    checkTime()
+                }
+            }
+        }
+        scheduleTimer.postDelayed(travelCheck, nextZoneCheck - now)
+    }
     private val clockChanges = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
-            // The schedule reads the time zone when it's made: after travel, make it again, then
-            // check the open tabs and say again when the refused ones open.
-            // "time-zone": Intent.EXTRA_TIMEZONE, named in the SDK from Android 11 and sent before it too.
-            val zone = intent.getStringExtra("time-zone")?.let { runCatching { java.time.ZoneId.of(it) }.getOrNull() }
-            val local = zone ?: java.time.ZoneId.systemDefault()
-            policy = settings.policy(generalPause, local, limits)
-            updateDailyTime(now = java.time.ZonedDateTime.now(local))
-            for (tab in tabs) tab.blockedUrl?.takeIf { tab.blocked != null && !tab.unsafe && policy.pageProblem(it) != null }
-                ?.let { block(tab, shortly(it), url = it) }
+            // A wall-clock change can affect Gecko's startup proxy. It never sets the rule clock.
+            updateDailyTime(flush = true)
             checkOpenTabs()
+            checkTime()
         }
     }
+
+    // Freeze an unavailable reading for this policy until the daily totals and proxy are ready too.
+    private fun livePolicy(rules: Settings = settings, pause: GeneralAccessPause = generalPause): Policy {
+        val projection = engineTime
+        return rules.policy(pause, limits = limits) { projection?.let { ScheduleTime.now(it.at.zone) } }
+    }
+
+    private fun checkTime() {
+        scheduleTimer.removeCallbacks(retryTime)
+        if (!started || !settings.hasSchedules() || engineSettings.isEmpty()) return
+        BrowserClock.ensure(this) {
+            if (!started || isFinishing || isDestroyed) return@ensure
+            val fresh = ProxyTime.current()
+            if (fresh == null) scheduleTimer.postDelayed(retryTime, 30_000L)
+            else if (engineTime?.matches(fresh) != true) {
+                updateDailyTime(flush = true)
+                if (runtime != null) saveTabs()
+                RestartActivity.restart(this)
+            }
+        }
+    }
+
     private lateinit var builtPalette: BrowserTheme.Palette
     private var barPlacedBottom = false
     private var warm = false                       // a restart (list changed) or rebuild, not a fresh start
@@ -291,6 +341,7 @@ class MainActivity : Activity() {
         super.onCreate(savedInstanceState)
         val policyRestart = RestartActivity.consumeMarker(this)
         warm = policyRestart || shared != null
+        BrowserClock.initialize(this)
         store = Store(filesDir)
         recentTabs = RecentTabs.forBrowser(store)
         Ui.initializeAddressBar(this, store.isFreshInstall())
@@ -312,10 +363,12 @@ class MainActivity : Activity() {
         settings = inEffect ?: Settings.starter.withPendingBlocks(store.pending())
         CountJob.keepCounting(this, counter != null)
         generalPause = store.generalAccessPause()
+        engineTime = ProxyTime.current()
         limits = store.dailyLimits(settings, starting = true)
-        policy = settings.policy(generalPause, limits = limits)
+        policy = livePolicy()
         bookmarks = store.bookmarks()
         webDownloads = BrowserDownloads(this, store, ::downloadAllowed)
+        browsers[this] = Unit
         buildScreen()
         if (settings.hasSchedules()) watchClock()
         if (Build.VERSION.SDK_INT >= 33) {
@@ -326,7 +379,23 @@ class MainActivity : Activity() {
         if (savedInstanceState?.getBoolean("launch-link-handled") != true) pendingLink = linkFrom(intent)
         uploads().deleteRecursively()       // copies of files chosen last time
         showNotice("Starting…")
-        startGuard()
+        if (settings.hasSchedules() && engineTime == null) {
+            var begun = false
+            val begin = {
+                if (!begun && !isFinishing && !isDestroyed) {
+                    begun = true
+                    engineTime = ProxyTime.current()
+                    limits = store.dailyLimits(settings, starting = true)
+                    policy = livePolicy()
+                    startGuard()
+                    checkTime()
+                }
+            }
+            BrowserClock.ensure(this, begin)
+            // A network that drops the request can hold it for a minute. Start without the time: only
+            // what needs a clock stays closed, and checkTime restarts the engine once there is one.
+            scheduleTimer.postDelayed(begin, 4_000L)
+        } else startGuard()
         remind()
     }
 
@@ -360,6 +429,9 @@ class MainActivity : Activity() {
         if (!::webDownloads.isInitialized) return
         if (::pageScroll.isInitialized) pageScroll.reset(current?.scrollY ?: 0)
         showVideoAway(inUse = true)
+        checkTravelZone()
+        checkTime()
+        if (isFinishing) return
         if (limits != null) updateDailyTime(flush = true)
         timer.removeCallbacksAndMessages(null)
         // Back from Settings (or the phone's dark mode changed): take what changed.
@@ -405,14 +477,25 @@ class MainActivity : Activity() {
         val savedPause = store.generalAccessPause()
         if ((store.settings() ?: Settings.starter.withPendingBlocks(store.pending())) != settings.withoutExpiredBlocks()) RestartActivity.restart(this)
         // Paused or resumed from Settings or Admin › Browser mode.
-        else if (savedPause != generalPause) {
+        else if (savedPause == generalPause) openAccess.saved = null     // changed and changed back: nothing tighter is left
+        else {
             generalPause = savedPause
-            if (settings.generalAccessGroup == null) return
-            policy = settings.policy(generalPause, limits = limits)
+            if (settings.generalAccessGroup == null) { openAccess.saved = null; return }
+            policy = livePolicy()
             checkOpenTabs()
             saveTabs()
             RestartActivity.restart(this)
         }
+    }
+
+    private fun recheckSavedRules() {
+        if (isFinishing || isDestroyed) return
+        val saved = store.settings() ?: Settings.starter.withPendingBlocks(store.pending())
+        val pause = store.generalAccessPause()
+        updateDailyTime(flush = true)
+        openAccess.saved = if (saved == settings.withoutExpiredBlocks() && pause == generalPause) null
+            else saved.policy(pause, limits = store.dailyLimits(saved))
+        checkOpenTabs()
     }
 
     private fun watchClock() {
@@ -433,14 +516,19 @@ class MainActivity : Activity() {
     }
 
     private fun updateDailyTime(
-        now: java.time.ZonedDateTime = java.time.ZonedDateTime.now(), flush: Boolean = false,
+        flush: Boolean = false,
     ) {
         val clock = limits ?: return
+        val now = ScheduleTime.now() ?: return
         scheduleTimer.removeCallbacks(dailyTick)
-        val urls = tabs.mapNotNull { tab ->
+        val urls = tabs.flatMap { tab ->
             val visible = if (isLent(tab)) FullScreenVideo.lent?.visible == true
                 else started && tab === current && !tab.start && tab.blocked == null && tabSwitcher.visibility != View.VISIBLE
-            tab.url?.takeIf { (visible || tab.playing) && tab.session != null && tab.restoreUrl == null }
+            val url = tab.url?.takeIf { (visible || tab.playing) && tab.session != null && tab.restoreUrl == null }
+                ?: return@flatMap emptyList()
+            // A video from another site inside this page spends that site's minutes too.
+            listOf(url) + embedded.spending(tab.session, visible, tab.playing)
+                .filterNot { inner -> settings.captcha.any { it.allows(inner) } }
         }
         val update = clock.update(urls, SystemClock.elapsedRealtime(), now, generalPause)
         if (update.save || flush) saveDailyTime(clock)
@@ -450,15 +538,19 @@ class MainActivity : Activity() {
     }
 
     private fun saveDailyTime(clock: DailyLimits) {
+        BrowserClock.remember(this)
         runCatching { store.saveDailyTime(clock) }.onFailure { Log.e(TAG, "Could not save daily time", it) }
     }
 
     /** Keep checking while an open tab can play in the background. No wake-up alarms are needed. */
     private fun checkOpenTabs() {
+        webDownloads.recheck()
+        if (settings.hasSchedules()) BrowserClock.remember(this)
         var changed = false
         for (tab in tabs) {
             val url = tab.url ?: continue
-            val reason = policy.pageProblem(url) ?: continue
+            val reason = openAccess.pageProblem(url)
+            if (reason == null) { closeEmbedded(tab); continue }
             closePage(tab, url, reason, refresh = false)
             changed = true
         }
@@ -469,9 +561,28 @@ class MainActivity : Activity() {
         if (startPage.visibility == View.VISIBLE) drawStartPage()
         scheduleTimer.removeCallbacks(scheduleTick)
         scheduleQueued = false
-        if (tabs.any { it.url != null } || startPage.visibility == View.VISIBLE || recentTabs.hasRecent) {
+        if (webDownloads.pending || tabs.any { it.url != null } || startPage.visibility == View.VISIBLE || recentTabs.hasRecent) {
             queueScheduleCheck()
         }
+    }
+
+    /** The page may stay, but not one inside it whose own site's hours or minutes are over. */
+    private fun closeEmbedded(tab: Tab) {
+        val session = tab.session ?: return
+        val top = tab.url ?: return
+        val allowed = { inner: String -> openAccess.allowsFrame(inner, top) }
+        val refused = embedded.refused(session, allowed)
+        if (refused.isEmpty()) return
+        embedded.close(session, allowed)
+        if (!closingEmbedded.add(session)) return
+        if (tab === current) refused.first().let { inner ->
+            toast("${shortly(inner)}: ${policy.restriction(inner) ?: openAccess.pageProblem(inner) ?: "Not on the list."}")
+        }
+        // It should be gone at once. If it isn't, load the page again: the guard refuses that part of it now.
+        scheduleTimer.postDelayed({
+            closingEmbedded.remove(session)
+            if (tab.session === session && embedded.refused(session) { openAccess.allowsFrame(it, tab.url) }.isNotEmpty()) session.reload()
+        }, 3_000L)
     }
 
     /** The browser settings that need an engine restart, as one string to compare. */
@@ -582,7 +693,7 @@ class MainActivity : Activity() {
                     tab.blocked == null && backgroundAudio() && url != null && policy.allowsPage(url) &&
                     try {
                         val saved = store.settings() ?: Settings.starter.withPendingBlocks(store.pending())
-                        saved.policy(store.generalAccessPause(), limits = limits).allowsPage(url)
+                        livePolicy(saved, store.generalAccessPause()).allowsPage(url)
                     } catch (_: java.io.IOException) { false }
             }
             MediaService.playing = true
@@ -946,12 +1057,13 @@ class MainActivity : Activity() {
             setBackgroundColor(Ui.PAPER)
             // Only the native screens and controls share a column. Gecko can now slide under it
             // without reallocating its surface when the address bar moves.
-            addView(geckoView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+            desktopFrame = DesktopFrame(geckoView)
+            addView(desktopFrame, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
             addView(chrome, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         }
         placeBar()
-        pageScroll = BrowserScroll(barArea, geckoView, content, { barPlacedBottom }, {
-            started && !wholeScreenOn && !isLent(current) && !address.hasFocus() && findBar == null &&
+        pageScroll = BrowserScroll(barArea, geckoView, desktopFrame, content, { barPlacedBottom }, {
+            started && !desktopFrame.fitted && !wholeScreenOn && !isLent(current) && !address.hasFocus() && findBar == null &&
                 tabSwitcher.visibility != View.VISIBLE && noticePage.visibility != View.VISIBLE &&
                 startPage.visibility != View.VISIBLE && visiblePage() != null
         }, onQuietShort = { quiet ->
@@ -1269,6 +1381,23 @@ class MainActivity : Activity() {
                     saveTabs()
                 }
             }
+            if (tab.desktop) options.desktopDisplay(tab.gameView, tab.rotation,
+                toggle = { use {
+                    tab.gameView = !tab.gameView
+                    applyDesktopDisplay(tab)
+                    if (tab.gameView) toast("Pinch to zoom. Move two fingers to pan. Tap with one finger.")
+                } },
+                reset = { use { desktopFrame.reset() } },
+                turn = { use {
+                    AlertDialog.Builder(this@MainActivity).setTitle("Rotation for this tab")
+                        .setSingleChoiceItems(DesktopRotation.entries.map { it.label }.toTypedArray(), tab.rotation.ordinal) { dialog, i ->
+                            dialog.dismiss()
+                            use {
+                                tab.rotation = DesktopRotation.entries[i]
+                                applyDesktopDisplay(tab)
+                            }
+                        }.setNegativeButton("Cancel", null).show()
+                } })
             if (keyboardVisible(anchor)) keepKeyboardForMenu(options.window, anchor)
             options.show(anchor, content.height)
         }
@@ -1623,13 +1752,14 @@ class MainActivity : Activity() {
             enginePrefs(), settings.permanentBlockedSites(),
             settings.group(settings.generalAccessGroup),
             settings.scheduledBlockedSites(), settings.scheduledAllowedSites(), safeBrowsingOn(), generalPause,
-            siteBlockUntil = settings.siteBlockUntil,
+            siteBlockUntil = settings.siteBlockUntil, clock = engineTime,
         ))
         engineSettings = engineSignature()
         val rt = runtime(this, config.path, safeBrowsingOn())
         rt.settings.preferredColorScheme = colorScheme()
         applyWebTextSize(rt.settings)
         rt.webExtensionController.ensureBuiltIn(GUARD_LOCATION, GUARD_ID).accept({ ext ->
+            if (isFinishing || isDestroyed) return@accept
             if (ext == null) return@accept failClosed("guard missing")
             ext.setMessageDelegate(guardDelegate, "allowlist")
             guardExtension = ext
@@ -1655,9 +1785,9 @@ class MainActivity : Activity() {
                 val url = m.getString("url")
                 val top = m.optString("top", "").takeIf { it.startsWith("http") }
                 when (m.optString("kind")) {
-                    "page" -> policy.allowsPage(url)
-                    "frame" -> policy.allowsFrame(url, top).also { if (!it && top != null) refused = top to Refused(url, frame = true) }
-                    "part" -> policy.allowsPart(url, top).also { if (!it && top != null) refused = top to Refused(url, frame = false) }
+                    "page" -> (openAccess.pageProblem(url) == null)
+                    "frame" -> openAccess.allowsFrame(url, top).also { if (!it && top != null) refused = top to Refused(url, frame = true) }
+                    "part" -> openAccess.allowsPart(url, top).also { if (!it && top != null) refused = top to Refused(url, frame = false) }
                     else -> false
                 }
             } catch (e: Exception) {
@@ -1684,6 +1814,7 @@ class MainActivity : Activity() {
 
     /** The guard is running: reopen the saved tabs (or start on a new tab), then any link from another app. */
     private fun ready(rt: GeckoRuntime) {
+        if (isFinishing || isDestroyed) return
         runtime = rt
         noticePage.visibility = View.GONE
         if (!isOpen()) { SavedPreviews.clear(this); newTab(null); return }
@@ -1695,7 +1826,7 @@ class MainActivity : Activity() {
         // A page its hours have closed comes back as a tab that says when it opens, as it stays in
         // a tab when they close while it's open; one no longer on the list doesn't come back.
         val allowed = all.filterTo(mutableSetOf(), policy::allowsPage)
-        val reopens = all.filterTo(mutableSetOf()) { it in allowed || policy.nextOpening(it) != null }
+        val reopens = all.filterTo(mutableSetOf()) { it in allowed || policy.keepClosedTab(it) }
         val ids = if (SavedPreviews.enabled(this)) store.tabPreviewIds(all.size) else emptyList()
         val modes = store.tabDesktopModes(all.size)
         val saved = all.indices.filter { all[it] in reopens }
@@ -1890,6 +2021,7 @@ class MainActivity : Activity() {
                     if (tab == current) drawLoadProgress()
                 }
                 webDownloads.offer(response, session == tab.session && tab == current)
+                if (webDownloads.pending && settings.hasSchedules()) queueScheduleCheck()
             }
 
             // A crashed page gets a fresh session.
@@ -1918,6 +2050,7 @@ class MainActivity : Activity() {
             s.webExtensionController.setMessageDelegate(it, cookieNotices, "consent")
             s.webExtensionController.setMessageDelegate(it, videoFill, "fill")
             s.webExtensionController.setMessageDelegate(it, videoQuality, "quality")
+            s.webExtensionController.setMessageDelegate(it, embedded.delegate(s), "embed")
             s.webExtensionController.setMessageDelegate(it, youtubeCaptions, "youtubeCaptions")
             s.webExtensionController.setMessageDelegate(it, object : WebExtension.MessageDelegate {
                 override fun onMessage(nativeApp: String, message: Any, sender: WebExtension.MessageSender): GeckoResult<Any> {
@@ -1946,6 +2079,7 @@ class MainActivity : Activity() {
         tab.session = null
         tab.connection.clear()
         pagePorts.forget(session)
+        embedded.forget(session)
         if (tab.media != null && tab.media === MediaService.gecko) MediaService.clear(this)
         tab.media = null
         tab.playing = false
@@ -2378,7 +2512,7 @@ class MainActivity : Activity() {
     private fun queueScheduleCheck() {
         if (!scheduleQueued) {
             scheduleQueued = true
-            scheduleTimer.postDelayed(scheduleTick, 60_000L - Math.floorMod(System.currentTimeMillis(), 60_000L))
+            scheduleTimer.postDelayed(scheduleTick, 60_000L - Math.floorMod(ScheduleTime.read()?.toEpochMilli() ?: 0L, 60_000L))
         }
     }
 
@@ -2621,6 +2755,7 @@ class MainActivity : Activity() {
             paintedTab = null
             releaseShownSession()
             current = tab
+            applyDesktopDisplay(tab)
             // A loaded tab skips load(). Dismissing Tabs can expose the old frame before it redraws.
             if (tabSwitcher.visibility == View.VISIBLE && tab.session != null) {
                 geckoView.coverUntilFirstPaint(Ui.PAPER)
@@ -2686,7 +2821,7 @@ class MainActivity : Activity() {
     // Save browsing history alone decides: Use temporary site data is about sites' cookies and data.
     private fun historySaved() = Ui.prefs(this).getBoolean("save-history", false)
 
-    private fun downloadAllowed(url: String) = isOpen() && policy.allowsDownload(url)
+    private fun downloadAllowed(url: String) = isOpen() && openAccess.allowsDownload(url)
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -2875,9 +3010,12 @@ class MainActivity : Activity() {
 
     /** Keep unloaded addresses, first loads still awaiting a response and pages closed until later. */
     private fun savedAddress(tab: Tab): String? = tab.url ?: tab.restoreUrl ?: tab.requested ?:
-        tab.blockedUrl?.takeIf { !tab.unsafe && !tab.offerRetry && policy.nextOpening(it) != null }
+        tab.blockedUrl?.takeIf { !tab.unsafe && !tab.offerRetry && policy.keepClosedTab(it) }
 
     private fun saveTabs() {
+        // Android can stop and recreate us while waiting for the clock or the engine guard.
+        // Until ready() restores the tabs, an empty in-memory list must not replace saved tabs.
+        if (runtime == null) return
         val saved = tabs.filter { !it.temporary }.mapNotNull { tab -> savedAddress(tab)?.let { tab to it } }
         val selected = if (current?.temporary == true) saved.maxByOrNull { it.first.lastViewed ?: 0L }?.first else current
         val ids = if (SavedPreviews.enabled(this)) saved.mapNotNull { it.first.previewId } else emptyList()
@@ -3569,9 +3707,21 @@ class MainActivity : Activity() {
     }
 
     /** Change both the requested site and the layout in this session, preserving its history. */
+    private fun applyDesktopDisplay(tab: Tab) {
+        if (current !== tab) return
+        if (requestedOrientation != tab.rotation.orientation) requestedOrientation = tab.rotation.orientation
+        pageScroll.fitDesktop(tab.desktop && tab.gameView)
+        if (desktopFrame.fitted) desktopFrame.reset()
+    }
+
     private fun setDesktopMode(tab: Tab, desktop: Boolean) {
         if (tab.desktop == desktop) return
         tab.desktop = desktop
+        if (!desktop) {
+            tab.gameView = false
+            tab.rotation = DesktopRotation.PHONE
+        }
+        applyDesktopDisplay(tab)
         tab.session?.settings?.apply {
             userAgentMode = if (desktop) GeckoSessionSettings.USER_AGENT_MODE_DESKTOP else GeckoSessionSettings.USER_AGENT_MODE_MOBILE
             viewportMode = if (desktop) GeckoSessionSettings.VIEWPORT_MODE_DESKTOP else GeckoSessionSettings.VIEWPORT_MODE_MOBILE
@@ -3935,12 +4085,14 @@ class MainActivity : Activity() {
         FullScreenVideo.keepActive(session, true)
         FullScreenVideo.lent = FullScreenVideo.Lent(
             session, tab.temporary, videoFill, fullScreenVideoSize?.takeIf { it.first === session }?.second, tab.playing,
+            fitted = tab.gameView, rotation = tab.rotation,
             media = { tab.media },
             visibilityChanged = ::dailyTimeChanged,
             handOver = { if (geckoView.session === session) geckoView.releaseSession(); showVideoAway() },
             returned = { shown -> broughtBack(session, shown) },
         )
         fullScreenVideoSize = null
+        videoFill.refresh()
         drawLoadProgress()
         // The page gets the whole screen here first, as it always did, and then its window opens at
         // that same size: the page never sees its size jump as it moves (YouTube leaves full screen
@@ -4268,9 +4420,13 @@ class MainActivity : Activity() {
         translation = null
         super.onStop()
         started = false
+        scheduleTimer.removeCallbacks(travelCheck)
+        scheduleTimer.removeCallbacks(retryTime)
+        zoneFinder.cancel()
         tabPreviews?.hide()
         if (!::webDownloads.isInitialized) return
         if (limits != null) updateDailyTime(flush = true)
+        if (settings.hasSchedules()) BrowserClock.remember(this)
         // The video window covers the browser now: it's as usual underneath, for when it's back.
         pageScroll.shortPlaying(false)
         if (FullScreenVideo.lent?.window() != null) wholeScreen(false)
@@ -4302,16 +4458,19 @@ class MainActivity : Activity() {
 
     override fun onDestroy() {
         if (!::webDownloads.isInitialized) { super.onDestroy(); return }
+        browsers.remove(this)
+        webDownloads.destroy()
         limits?.let { clock ->
             limits = null
             scheduleTimer.removeCallbacks(dailyTick)
-            clock.update(emptyList(), SystemClock.elapsedRealtime(), java.time.ZonedDateTime.now())
+            ScheduleTime.now()?.let { clock.update(emptyList(), SystemClock.elapsedRealtime(), it) }
             saveDailyTime(clock)
         }
         scheduleTimer.removeCallbacks(scheduleTick)
         recentTabTimer.removeCallbacks(expireRecentTabs)
         tabPreviews?.close()
         tabPreviews = null
+        scheduleTimer.removeCallbacks(retryTime)
         if (settings.hasSchedules()) unregisterReceiver(clockChanges)
         if (isFinishing) recentTabs.endSession()
         reader?.dismiss()
@@ -4327,6 +4486,13 @@ class MainActivity : Activity() {
     }
 
     companion object {
+        // Browser and Settings run on the same main thread. A weak key cannot keep a
+        // finished activity alive, and each visible window gets the same change.
+        private val browsers = java.util.WeakHashMap<MainActivity, Unit>()
+        internal fun settingsSaved() {
+            browsers.keys.toList().forEach { it.recheckSavedRules() }
+        }
+
         private const val EXTRA_WEB_LINK = "allowlist.webLink"
         private const val AFTER_TURN = 700L   // ms: a screen turning takes about half a second
         private const val WHOLE_SCREEN_WAIT = 600L   // ms at most for the page's whole screen before its window opens

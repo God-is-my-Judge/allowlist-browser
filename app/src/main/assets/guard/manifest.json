@@ -1,8 +1,8 @@
 {
   "manifest_version": 2,
   "name": "Allowlist guard",
-  "version": "1.36",
-  "description": "Built into the Allowlist Browser: asks the app about every request the engine makes, and cancels the ones that aren't allowed. When the app asks, it also reads the page in the tab for Reader view and Find across tabs, makes a full-screen video fill the screen and shows only the video in the picture-in-picture window, keeps video players to the quality chosen in Settings, and hides cookie notices unless that's switched off.",
+  "version": "1.37",
+  "description": "Built into the Allowlist Browser: asks the app about every request the engine makes, and cancels the ones that aren't allowed. When the app asks, it also reads the page in the tab for Reader view and Find across tabs, makes a full-screen video fill the screen and shows only the video in the picture-in-picture window, keeps video players to the quality chosen in Settings, counts a page shown inside another page towards its own site's time, and hides cookie notices unless that's switched off.",
   "browser_specific_settings": {
     "gecko": {
       "id": "guard@allowlist-browser.local"
@@ -60,6 +60,12 @@
     {
       "matches": ["http://*/*", "https://*/*"],
       "js": ["quality.js"],
+      "run_at": "document_start",
+      "all_frames": true
+    },
+    {
+      "matches": ["http://*/*", "https://*/*"],
+      "js": ["embed.js"],
       "run_at": "document_start",
       "all_frames": true
     },

@@ -126,6 +126,28 @@ class RequestTest {
         assertTrue(Entry("bcbits.com", true) in s.allHosts())
     }
 
+    @Test fun youTubeBringsItsVideoStreams() {
+        val streams = Entry("googlevideo.com", true)
+        val stream = "https://rr3---sn-a5mlrnll.googlevideo.com/videoplayback?expire=1"
+        val video = "https://m.youtube.com/watch?v=aqz-KE-bpKQ"
+        assertEquals(listOf(streams), Request.helpers(Request.pageOf(video)!!))
+        assertEquals(listOf(streams), Request.helpers(Request.siteOf(video)!!))
+        assertEquals(emptyList<Entry>(), Request.helpers(Request.parse("notyoutube.com")!!))
+        for (s in listOf(Settings(sites = listOf(Entry("youtube.com", true)), home = ""),
+                         Settings(sites = listOf(Entry("m.youtube.com")), home = ""),
+                         Settings(sites = emptyList(), home = "", pages = listOf(Pages.Page.parse(video)!!)))) {
+            val p = s.policy()
+            assertTrue(p.allowsPart(stream, video))
+            assertFalse("never as a page", p.allowsPage(stream))
+            assertFalse("never as a frame", p.allowsFrame(stream, video))
+            assertTrue("the engine may connect to it", streams in s.allHosts())
+            assertFalse("a block still wins", s.copy(blockedSites = listOf(streams)).policy().allowsPart(stream, video))
+        }
+        val noYouTube = Settings(sites = listOf(Entry("example.org", true)), home = "")
+        assertFalse(noYouTube.policy().allowsPart(stream, "https://example.org/"))
+        assertFalse(streams in noYouTube.allHosts())
+    }
+
     @Test fun youTubeRunsGooglesWatchingCheckAndNothingElseOfGoogle() {
         val check = "https://www.google.com/js/th/Q7CpzE9Q6U_GxQJJIXImOSZigJcC3wnpAZVIVfECCbU.js"
         val video = "https://m.youtube.com/watch?v=aqz-KE-bpKQ"
@@ -137,6 +159,13 @@ class RequestTest {
             assertFalse("never as a frame", p.allowsFrame(check, video))
             assertFalse("not the rest of google.com", p.allowsPart("https://www.google.com/search?q=x", video))
             assertFalse(p.allowsPart("https://www.google.com/js/other.js", video))
+            // The same check, as a video inside another site's page makes it.
+            val embedded = "https://jnn-pa.googleapis.com/\$rpc/google.internal.waa.v1.Waa/GenerateIT"
+            assertTrue(p.allowsPart(embedded, "https://example.org/post"))
+            assertFalse(p.allowsPage(embedded))
+            assertFalse(p.allowsFrame(embedded, video))
+            assertFalse("nothing else there", p.allowsPart("https://jnn-pa.googleapis.com/v1/other", video))
+            assertTrue(Entry("jnn-pa.googleapis.com") in s.allHosts())
             assertTrue(Entry("www.google.com") in s.allHosts())
             // Its buttons' icons, but not the fonts or anything else on gstatic.com.
             assertTrue(p.allowsPart("https://fonts.gstatic.com/s/i/youtube_fill_experimental/play/v7/24px.svg", video))

@@ -99,7 +99,9 @@ open class VideoActivity : Activity() {
         if (Build.VERSION.SDK_INT >= 30) window.setDecorFitsSystemWindows(false)
         content = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         geckoView = GeckoView(this)
-        content.addView(geckoView, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        // Game view owns its pinch and always starts with the complete 16:9 surface.
+        val display = if (lent.fitted) DesktopFrame(geckoView).apply { fitted = true } else geckoView
+        content.addView(display, FrameLayout.LayoutParams(MATCH_PARENT, MATCH_PARENT))
         // The small window takes the page's shape once full screen has settled (bars gone, phone turned).
         geckoView.addOnLayoutChangeListener { _, l, t, r, b, ol, ot, or, ob ->
             if (!inPip && (r - l != or - ol || b - t != ob - ot)) updatePip()
@@ -292,6 +294,11 @@ open class VideoActivity : Activity() {
     private fun turnForVideo() {
         val lent = lent ?: return
         if (inPip) return
+        if (lent.rotation != DesktopRotation.PHONE || lent.fitted) {
+            requestedOrientation = lent.rotation.orientation
+            lent.turned = false
+            return
+        }
         val sideways = VideoWindow.landscape(videoSize) && !rotationLocked()
         requestedOrientation = if (sideways) ActivityInfo.SCREEN_ORIENTATION_SENSOR_LANDSCAPE else ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED
         lent.turned = sideways
@@ -360,7 +367,7 @@ open class VideoActivity : Activity() {
     private var pinching = false
 
     override fun dispatchTouchEvent(event: MotionEvent): Boolean {
-        if (inPip || lent == null) {
+        if (inPip || lent == null || lent?.fitted == true) {
             pinching = false
             return super.dispatchTouchEvent(event)
         }
@@ -399,7 +406,7 @@ open class VideoActivity : Activity() {
     // ---- picture in picture ------------------------------------------------------------------
 
     /** A video that's playing can become a picture-in-picture window. */
-    private fun pipReady() = !leavingFullScreen && !isFinishing && lent?.playing == true &&
+    private fun pipReady() = lent?.fitted != true && !leavingFullScreen && !isFinishing && lent?.playing == true &&
         packageManager.hasSystemFeature(PackageManager.FEATURE_PICTURE_IN_PICTURE)
 
     /**

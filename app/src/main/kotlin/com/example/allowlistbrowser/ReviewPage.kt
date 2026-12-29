@@ -10,7 +10,6 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
 import android.widget.TextView
 import java.time.LocalDate
-import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 
 /** The review uses the Settings page's own scroll view and Back bar. */
@@ -39,7 +38,7 @@ internal class ReviewPage(
                 }
                 val status = when {
                     conflict.until != null -> "Paused until " + Ui.openingTime(context,
-                        conflict.until.atZone(ZoneId.systemDefault()).toLocalDateTime())
+                        conflict.until.atZone(ScheduleTime.zone).toLocalDateTime())
                     conflict.during != null -> "Blocked during ${conflict.during}"
                     else -> "Blocked until removed"
                 }

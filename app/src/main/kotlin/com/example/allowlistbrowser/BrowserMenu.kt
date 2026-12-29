@@ -152,6 +152,18 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
         })
     }
 
+    fun desktopDisplay(fitted: Boolean, rotation: DesktopRotation, toggle: () -> Unit, reset: () -> Unit,
+                       turn: () -> Unit) {
+        fun option(label: String, action: () -> Unit) = add(plain(label, action).apply {
+            gravity = Gravity.START or Gravity.CENTER_VERTICAL
+            minHeight = dp(48)
+            textSize = 16f
+        })
+        option("Rotation · " + rotation.label, turn)
+        option(if (fitted) "Exit game view" else "Fit 16:9 game", toggle)
+        if (fitted) option("Reset zoom", reset)
+    }
+
     fun findAcrossTabs(action: () -> Unit): View =
         plain("Find across tabs", action).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL

@@ -24,7 +24,7 @@ internal fun gestureOverlap(navigation: Int, tappable: Int, safeBottom: Int): In
 
 /** Reads gestures without consuming Gecko's taps, text selection or horizontal swipes. */
 internal class BrowserScroll(
-    private val bar: View, private val page: GeckoView, content: FrameLayout,
+    private val bar: View, private val page: GeckoView, private val frame: DesktopFrame, content: FrameLayout,
     private val bottom: () -> Boolean, private val active: () -> Boolean,
     private val onQuietShort: (Boolean) -> Unit, private val reload: () -> Unit,
 ) {
@@ -72,7 +72,7 @@ internal class BrowserScroll(
     private fun position(amount: Int) {
         val height = if (bar.visibility == View.VISIBLE) bar.height else 0
         if (height != toolbarHeight) {
-            page.setDynamicToolbarMaxHeight(height)
+            page.setDynamicToolbarMaxHeight(if (frame.fitted) 0 else height)
             toolbarHeight = height
         }
         // Changing layout margins here resizes the surface on every frame and can flash the
@@ -80,7 +80,9 @@ internal class BrowserScroll(
         val frame = ToolbarPosition(height, amount, bottom())
         offset = -frame.clipping
         bar.translationY = frame.barY.toFloat()
-        page.translationY = frame.pageY.toFloat()
+        if (this.frame.fitted) {
+            this.frame.setPadding(0, frame.pageY, 0, if (bottom()) height else 0)
+        } else page.translationY = frame.pageY.toFloat()
         page.setVerticalClipping(frame.clipping)
     }
 
@@ -109,6 +111,13 @@ internal class BrowserScroll(
             quietShort = false
             move(false)
         }
+    }
+
+    fun fitDesktop(fit: Boolean) {
+        if (frame.fitted == fit) return
+        frame.fitted = fit
+        toolbarHeight = -1
+        reset(last)
     }
 
     fun reset(scrollY: Int = 0) {

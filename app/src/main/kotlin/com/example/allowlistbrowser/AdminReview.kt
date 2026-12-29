@@ -77,7 +77,7 @@ class AdminReview(private val folder: File) {
 
     fun changed(vararg lines: String) = update {
         if (lines.isEmpty()) return@update
-        val today = LocalDate.now()
+        val today = (ScheduleTime.now()?.toLocalDate() ?: LocalDate.now())
         val period = read(today)
         for (line in lines) period.changes += "$today · " + line.replace(Regex("[\\r\\n\\t]"), " ").take(480)
         save(period)
@@ -94,7 +94,7 @@ class AdminReview(private val folder: File) {
         save(period)
     }
 
-    fun login(groups: List<TimeGroup>, today: LocalDate = LocalDate.now()) = update {
+    fun login(groups: List<TimeGroup>, today: LocalDate = (ScheduleTime.now()?.toLocalDate() ?: LocalDate.now())) = update {
         // Freeze the group names (including unused groups) and end date at login.
         // Use the same structured records for both periods so the UI never parses formatted rows.
         val period = read(today)
@@ -104,7 +104,7 @@ class AdminReview(private val folder: File) {
         save(Period(today))
     }
     fun report(groups: List<TimeGroup>, previous: Boolean): Report = synchronized(lock) {
-        val today = LocalDate.now()
+        val today = (ScheduleTime.now()?.toLocalDate() ?: LocalDate.now())
         if (previous && last.isFile) {
             val frozen = read(today, last)
             frozen.report(frozen.day, emptyList())
@@ -127,7 +127,7 @@ class AdminReview(private val folder: File) {
             }
         }
         /** Count rules once even when a broad block overlaps several allowed entries. */
-        fun conflicts(s: Settings, now: Instant = Instant.now()): List<Conflict> = buildList {
+        fun conflicts(s: Settings, now: Instant = (ScheduleTime.read() ?: Instant.MIN)): List<Conflict> = buildList {
             for ((r, end) in s.temporaryBlocks().entries.sortedBy { it.value })
                 if (end > now && s.overlapsAllowlist(r)) add(Conflict(r, until = end))
             for (r in s.blockedEntries())
@@ -140,7 +140,7 @@ class AdminReview(private val folder: File) {
                 (before.toSet() - after.toSet()).forEach { add("$what removed · $it") }
             }
             compare(if (authenticator) "Allowlist (authenticator)" else "Allowlist", a.owners(), b.owners())
-            val now = Instant.now()
+            val now = (ScheduleTime.read() ?: Instant.MIN)
             val before = a.blockedEntries().toSet()
             val after = b.blockedEntries().toSet()
             val oldPauses = a.temporaryBlocks().filterValues { it > now }

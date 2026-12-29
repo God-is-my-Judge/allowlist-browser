@@ -98,7 +98,8 @@ object Ui {
         val locale = c.resources.configuration.locales[0]
         val day = whenOpen.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", locale))
         val time = TimeWindow.format(whenOpen.toLocalTime(), locale, android.text.format.DateFormat.is24HourFormat(c))
-        return "$day at $time"
+        val zone = ScheduleTime.zone
+        return "$day at $time" + if (zone != java.time.ZoneId.systemDefault()) " (" + zone.id + ")" else ""
     }
 
     fun rounded(c: Context, fill: Int, radius: Int = 12, stroke: Int? = null) = GradientDrawable().apply {

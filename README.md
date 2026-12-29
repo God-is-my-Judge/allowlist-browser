@@ -29,7 +29,9 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 - **Choose when sites open.** Under **Settings › Admin › Time groups**, make a named group with one or
   more weekly windows. Use a site’s or page’s **Options › Choose hours** to assign the group.
 - **Block a domain or page.** Add it under **Settings › Block list** or move an entry from the
-  allowlist. With the PIN, choose whether a block applies always or during a time group.
+  allowlist. With the PIN, choose whether a block applies always or during a time group. A blocked
+  page stays blocked at the site’s phone and older addresses, and a blocked YouTube video however
+  its link is written.
 - **Backup** opens from either list and includes the Allowlist and Block list, and your bookmarks
   unless you untick **Include bookmarks**.
 - **Immediate setup.** The public edition starts with the built-in Bible sites and worship album. Set the PIN with your trusted partner and approved sites can open immediately. An update preserves any countdown already started by an older version.
@@ -121,12 +123,15 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   explains when the pause ends and where your trusted partner can resume access.
 - **Shared daily limits.** In **Admin › Time groups**, a group can have a daily limit (30 minutes
   to start) shared by all its sites and pages, with a warning 5 minutes before. Time on screen
-  and playing media both count, and the total resets at midnight.
+  and playing media both count, and the total resets at midnight. A video embedded in another
+  site’s page counts towards its own site while it plays or is used, and closes when that site’s
+  time is up.
 - **Since last Admin login** shows each time group's daily average and highest day, and the latest
   changes to the lists and rules, grouped by date. Anyone can see the current period.
   The Admin section also shows which blocks affect the allowlist now. No visits or refused attempts are listed.
 - **YouTube without the pull** hides Shorts, comments and recommendations by default.
-  Videos, search, subscriptions and channels stay available. A one-time note on the YouTube
+  Videos, search, subscriptions and channels stay available. Approving YouTube also lets its
+  videos stream from googlevideo.com, which never opens as a page. A one-time note on the YouTube
   homepage explains how to change this. Your trusted partner can search Settings for
   **YouTube** and open **YouTube without the pull** with the PIN. YouTube changes its pages
   often, so this can miss things after a change.
@@ -176,14 +181,41 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   **About and licences › Copy bug report details** copies versions, edition and the last crash
   category for an email, with no addresses or lists.
 
+## Desktop games, site files and schedule time
+
+* For a clipped game, open **⋮**, hold **Reload** and turn on **Desktop site**. After the
+  reload, hold **Reload** again. Choose **Fit 16:9 game** to see the entire game area.
+  **Rotation** offers **Landscape**, **Portrait** or **Follow phone**. Pinch with two
+  fingers and move them together to pan. One finger still taps and drags inside the
+  game. Pinch all the way out or use **Reset zoom** to see every edge again. These
+  display controls apply to the current live tab, including full screen.
+* If a listed page is blank or missing pictures, unlock **Admin**, go back to
+  **Allowlist** and open the entry’s **⋮**. Where available, **Review suggested site
+  files** lists the exact hosts a site can use for pictures, scripts and data.
+  Check the hosts, tap **Review**, then **Allow files**. Each permission belongs to
+  that entry. Explicit blocks still apply. Remove individual hosts from the same list.
+* Open **Settings › Admin › Time groups › Schedule time zone**. All groups share
+  one zone. It starts fixed to the phone’s zone at setup or upgrade. Choose a city
+  manually without location, use **Detect once** to set a fixed zone from approximate
+  location, or choose **Follow my location** to adjust as you travel. The browser
+  checks on the device while in use and keeps the last zone if the reading is unclear.
+  Manual changes require Admin and, if paired, a fresh authenticator code.
+* Weekly hours, pauses and daily resets use network time advanced by Android’s time
+  since boot. A change of zone carries used minutes over. The next midnight in the
+  new zone resets the budget. After a phone restart, time-dependent access can stay
+  closed until Android or an HTTPS time check supplies a reading. The HTTPS check also
+  decides if the network gives a time earlier than one the browser already knows has
+  passed. Other listed sites remain available.
+
 ## Its limits
 
 - It controls **this browser only.** It doesn't lock other browsers or apps, can't stop the app
   being uninstalled, and doesn't replace Android's own user and parental controls. For a more
   restrictive setup, see [Use it as your only browser](#use-it-as-your-only-browser).
 - **An approved site can still show something harmful.** Choose the list carefully.
-- **Weekly hours follow the phone’s local time and time zone.** Changing either can change which
-  sites are open.
+- Check the initial schedule zone with the trusted partner. Network time and approximate
+  location depend on Android and the network. For predictable hours near a zone border,
+  choose a fixed zone.
 - Google Safe Browsing, in versions that include it, has a switch for each browser mode in
   Settings › Browser › Privacy: off by default with Allowlist only, on with general access.
   On, it warns before pages Google has reported as deceptive or harmful, even listed ones. It downloads Google's
@@ -303,9 +335,8 @@ can't update an install from these releases.
 
 Safe Browsing needs your own Google API key (the engine's built-in key is Mozilla's, and keys
 don't belong in source code). Create one for the Safe Browsing API in Google Cloud, and save it
-in `~/.allowlist-release/safebrowsing-key`. Without a key, the setting doesn't appear and the
-browser itself never contacts Google (Google's own sites, such as YouTube, are like any other
-site you open).
+in `~/.allowlist-release/safebrowsing-key`. Without a key, the Safe Browsing setting is hidden.
+The independent fallback time check can still contact www.gstatic.com if Android lacks network time.
 
 ## Privacy
 

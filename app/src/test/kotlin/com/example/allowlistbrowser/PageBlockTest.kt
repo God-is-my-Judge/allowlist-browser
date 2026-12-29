@@ -76,7 +76,8 @@ class PageBlockTest {
         assertFalse(p.allowsPage("http://example.org"))
         assertFalse(p.allowsPage(root.url + "?x=1"))
         assertTrue(p.allowsPage(root.url + "study"))
-        assertTrue(p.allowsPage("https://www.example.org/"))
+        assertFalse("the same homepage", p.allowsPage("https://www.example.org/"))
+        assertTrue("another part of the site", p.allowsPage("https://news.example.org/"))
         val during = read.assigningBlock(r, quiet).policy { now.withHour(17) }
         assertFalse(during.allowsPage(root.url))
         assertTrue(during.allowsPage(root.url + "study"))

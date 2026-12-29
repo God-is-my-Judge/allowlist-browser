@@ -1,7 +1,7 @@
 {
   "review_date": "2026-11-20",
   "scope": "resolved releaseRuntimeClasspath; declarations are not a complete nested-code licence audit",
-  "app_version": "0.9.64",
+  "app_version": "0.9.65",
   "configuration": "personalReleaseRuntimeClasspath",
   "artifacts": [
     {

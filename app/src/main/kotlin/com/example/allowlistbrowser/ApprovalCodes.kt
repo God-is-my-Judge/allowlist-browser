@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Interoperable RFC 6238 time codes. The partner's authenticator never receives the Admin PIN.
  * A standard TOTP code proves possession only. The app separately binds each interval to one
- * pending host and consumes it before editing the list. */
+ * pending host or zone choice and consumes it before saving the change. */
 internal object Totp {
     const val MAC = "HmacSHA1"
     fun step(now: Long) = now / 30_000L
@@ -45,7 +45,8 @@ internal object Totp {
     fun exact(request: Request, pending: List<Request>, s: Settings): Request.Site? {
         if (request !is Request.Site || request !in pending) return null
         val site = Request.Site(Allowlist.Entry(request.entry.host))
-        if (Request.helpers(site).isNotEmpty() || s.covers(site) || Allowlist(s.blockedSites).allowsHost(site.name)) return null
+        // A code approves one host. YouTube's video streams come with it: they never open as a page.
+        if (Request.helpers(site).any { it != Pages.YOUTUBE_VIDEO } || s.covers(site) || Allowlist(s.blockedSites).allowsHost(site.name)) return null
         return site
     }
 
@@ -60,7 +61,7 @@ internal class ApprovalCodes(context: Context) {
     val enabled get() = state.getBoolean("enabled", false)
 
     fun setup(secret: ByteArray, typed: String): Boolean = synchronized(lock) {
-        val step = Totp.step(System.currentTimeMillis())
+        val step = Totp.step(ScheduleTime.read()?.toEpochMilli() ?: return@synchronized false)
         val key = SecretKeySpec(secret, Totp.MAC)
         if (!Totp.valid(key, typed, step)) return@synchronized false
         val protection = KeyProtection.Builder(KeyProperties.PURPOSE_SIGN)
@@ -79,7 +80,7 @@ internal class ApprovalCodes(context: Context) {
     }
 
     fun reserve(host: String): Boolean = synchronized(lock) {
-        val step = Totp.step(System.currentTimeMillis())
+        val step = Totp.step(ScheduleTime.read()?.toEpochMilli() ?: return@synchronized false)
         if (!enabled || !Totp.canReserve(step, state.getLong("used", Long.MAX_VALUE),
                 state.getLong("reserved", -1), state.getString("host", null), host)) return@synchronized false
         state.edit().putLong("reserved", step).putString("host", host).commit()
@@ -90,6 +91,23 @@ internal class ApprovalCodes(context: Context) {
         val pending = store.requests()
         val exact = Totp.exact(request, pending, list) ?: return@synchronized "This request is no longer eligible."
         if (!enabled || store.pin() == null) return@synchronized "Authenticator approval is unavailable."
+        consume(exact.name, typed, now)?.let { return@synchronized it }
+        val updated = list.adding(exact).recordingAdditions(list)
+        check(updated.problem() == null)
+        store.saveList(updated, now, authenticator = true)
+        store.saveRequests(pending - request)
+        null
+    }
+
+    // Zone approvals share site approvals' single-use intervals, reservations and retry counter.
+    // The prefix cannot be an approved host. The Admin PIN session is also required by the caller.
+    fun confirmZone(zone: String, travel: Boolean, typed: String, now: Waiting.Clock): String? = synchronized(lock) {
+        if (!enabled) return@synchronized "Authenticator approval is unavailable."
+        consume("zone:$travel:$zone", typed, now)
+    }
+
+    private fun consume(target: String, typed: String, now: Waiting.Clock): String? {
+        if (ScheduleTime.read() == null) return ScheduleTime.UNAVAILABLE
         val failures = state.getInt("failures", 0)
         val wait = Pin.waitAfter(failures)
         if (wait > 0) {
@@ -97,22 +115,18 @@ internal class ApprovalCodes(context: Context) {
                 check(state.edit().putInt("boot", now.boot).putLong("time", now.sinceBoot).commit())
             }
             val left = wait - (now.sinceBoot - state.getLong("time", 0L))
-            if (left > 0) return@synchronized "Try again in ${(left + 999) / 1000} seconds."
+            if (left > 0) return "Try again in ${(left + 999) / 1000} seconds."
         }
-        if (!reserve(exact.name)) return@synchronized "Wait for the next code, then try again."
+        if (!reserve(target)) return "Wait for the next code, then try again."
         val step = state.getLong("reserved", -1L)
         val key = keys.getKey(ALIAS, null) as SecretKey
         if (!Totp.valid(key, typed, step)) {
             check(state.edit().putInt("failures", minOf(100, failures + 1)).putInt("boot", now.boot)
                 .putLong("time", now.sinceBoot).commit())
-            return@synchronized "Incorrect or expired code."
+            return "Incorrect or expired code."
         }
         check(state.edit().putLong("used", step).remove("host").remove("failures").commit())
-        val updated = list.adding(exact).recordingAdditions(list)
-        check(updated.problem() == null)
-        store.saveList(updated, now, authenticator = true)
-        store.saveRequests(pending - request)
-        null
+        return null
     }
 
     companion object {

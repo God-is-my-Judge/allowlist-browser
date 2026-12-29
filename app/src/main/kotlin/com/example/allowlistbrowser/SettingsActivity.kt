@@ -127,6 +127,7 @@ class SettingsActivity : Activity() {
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
+        BrowserClock.initialize(this)
         store = Store(filesDir)
         if (!BuildConfig.WAIT_ON_FRESH_INSTALL) {
             // Don't introduce features that this installation was already using before these readings existed.
@@ -258,6 +259,8 @@ class SettingsActivity : Activity() {
 
     override fun onStop() {
         super.onStop()
+        zoneFinder.cancel()
+        requestedTravel = null
         setupSecret?.fill(0)
         setupSecret = null
         endEditingSession()
@@ -452,6 +455,14 @@ class SettingsActivity : Activity() {
         val y = if (resetScroll) 0 else scroll.scrollY
         val list = store.list()
         val saved = list ?: Settings.starter
+        // Don't make a fallback time request just to view ordinary browser preferences.
+        val needsTime = saved.hasSchedules() || screen == Screen.GROUPS || screen == Screen.PIN ||
+            screen == Screen.ALLOWLIST || screen == Screen.BLOCK_LIST || screen == Screen.ASK && approval.enabled
+        if (needsTime && ScheduleTime.read() == null) BrowserClock.ensure(this) {
+            if (!isFinishing && !isDestroyed && ScheduleTime.read() != null && screen == Screen.GROUPS) {
+                scroll.post { if (!isFinishing && !isDestroyed && screen == Screen.GROUPS) draw() }
+            }
+        }
         val views = mutableListOf<View>()
         // An Admin section is shown only after the PIN; until then the PIN is asked for in its place.
         if (screen.admin && !unlocked) {
@@ -654,6 +665,7 @@ class SettingsActivity : Activity() {
     private fun setDownloads(on: Boolean) {
         fun save(value: Boolean) {
             if (runCatching { store.setWebDownloadsEnabled(value) }.isFailure) toast("Couldn’t save the change.")
+            else if (!value) MainActivity.settingsSaved()
             draw()
         }
         when {
@@ -1203,9 +1215,9 @@ class SettingsActivity : Activity() {
     private fun pinSection() = column().apply {
         addView(text("Whoever knows the PIN can change which sites open. If it's forgotten, open Backup from either list.", 15f))
         addView(Ui.button(this@SettingsActivity, "Change PIN") { showChoosePin(firstTime = false) { draw(resetScroll = true) } })
-        addView(heading("Authenticator for site requests"))
+        addView(heading("Authenticator for site requests and time zones"))
         addView(text("A trusted partner can approve one exact host from their authenticator. Confirm the address together before sharing a code. " +
-            "A standard code cannot prove which address your trusted partner intended. Admin always requires the PIN.", 15f))
+            "A standard code cannot prove which change your trusted partner intended. When paired, changing the schedule zone or travel mode requires both Admin and a fresh code.", 15f))
         addView(Ui.button(this@SettingsActivity, if (approval.enabled) "Disable authenticator" else "Set up authenticator") {
             confirmAuthenticatorChange()
         })
@@ -1269,7 +1281,7 @@ class SettingsActivity : Activity() {
                 toast("The phone couldn’t store an authenticator key.")
                 return@setOnClickListener
             }
-            if (!success) code.error = "Check the current code and both phones’ clocks."
+            if (!success) code.error = if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else "Check the current code and the partner’s clock."
             else {
                 dialog.dismiss()
                 store.review.changed("Authenticator enabled")
@@ -1285,11 +1297,15 @@ class SettingsActivity : Activity() {
         val dialog = settingsDialog().setTitle("Allow ${r.name}?").setView(column().apply {
             setPadding(dp(22), 0, dp(22), dp(6))
             addView(text("Only this exact host will be added. Ask the partner to confirm this address before giving you the code.", 15f))
+            val helpers = Request.helpers(r)
+            if (helpers.isNotEmpty()) addView(optionNote(
+                "Also allows resources from " + helpers.joinToString(", ") { Settings.show(it) } + "."))
             addView(code)
         }).setPositiveButton("Approve host", null).setNegativeButton("Cancel", null)
             .setNeutralButton("Use PIN") { _, _ -> openScreen(Screen.REQUESTS) }.show()
         adminDialogs.add(dialog)
-        if (!approval.reserve(r.name)) code.error = "Wait for a fresh code."
+        if (!approval.reserve(r.name)) code.error =
+            if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else "Wait for a fresh code."
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val problem = runCatching { approval.approve(r, code.text.toString(), store, waitingClock()) }
                 .getOrElse { "Approval unavailable. Use the PIN." }
@@ -1315,6 +1331,7 @@ class SettingsActivity : Activity() {
         kept.problem()?.let { listNote = it; listNoteIsProblem = true; draw(); return false }
         beforeSave()
         store.saveList(kept, waitingClock())
+        MainActivity.settingsSaved()
         // New sites and pages go near the top of the new-tab page until others are used more.
         val added = (kept.sites - old.sites.toSet()).map { Usage.site(it) } + (kept.pages - old.pages.toSet()).map { Usage.page(it) }
         if (added.isNotEmpty()) {
@@ -1463,7 +1480,12 @@ class SettingsActivity : Activity() {
     }
 
     private fun pauseControls(group: TimeGroup, saved: () -> Unit): View = column().apply {
-        val now = ZonedDateTime.now()
+        val now = ScheduleTime.now()
+        if (now == null) {
+            addView(optionNote(ScheduleTime.UNAVAILABLE))
+            addView(Ui.button(this@SettingsActivity, "Pause until PIN entry") { confirmPinPause() })
+            return@apply
+        }
         val pause = store.generalAccessPause().takeIf { it.activeAt(now.toInstant()) } ?: GeneralAccessPause.None
         if (pause == GeneralAccessPause.None && group.pausedAt(now)) {
             val groupPause = group.pause ?: return@apply
@@ -1512,7 +1534,8 @@ class SettingsActivity : Activity() {
 
     private fun View.refreshAt(next: java.time.Instant) {
         val refresh = Runnable { if (isAttachedToWindow && !choosingPin) draw() }
-        postDelayed(refresh, (next.toEpochMilli() - System.currentTimeMillis()).coerceAtLeast(1L))
+        val now = ScheduleTime.read() ?: return
+        postDelayed(refresh, (next.toEpochMilli() - now.toEpochMilli()).coerceAtLeast(1L))
         addOnAttachStateChangeListener(object : View.OnAttachStateChangeListener {
             override fun onViewAttachedToWindow(v: View) = Unit
             override fun onViewDetachedFromWindow(v: View) { removeCallbacks(refresh) }
@@ -1520,7 +1543,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun choosePause(group: TimeGroup, saved: () -> Unit, confirmOpening: ZonedDateTime? = null) {
-        val now = ZonedDateTime.now()
+        val now = ScheduleTime.now() ?: return toast(ScheduleTime.UNAVAILABLE)
         val opening = if (group.isOpen(now.toLocalDateTime())) group.nextOpening(now) else null
         if (confirmOpening != null && opening != confirmOpening) { draw(); return }
         val confirming = confirmOpening != null
@@ -1539,7 +1562,7 @@ class SettingsActivity : Activity() {
                 choosePause(group, saved, opening)
                 return@destination
             }
-            val confirmed = ZonedDateTime.now()
+            val confirmed = ScheduleTime.now() ?: return@destination toast(ScheduleTime.UNAVAILABLE)
             if (store.generalAccessPause().activeAt(confirmed.toInstant()) ||
                 !group.isOpen(confirmed.toLocalDateTime()) || group.nextOpening(confirmed) != opening) {
                 draw()
@@ -1580,6 +1603,7 @@ class SettingsActivity : Activity() {
             toast("Couldn't save the change.")
             return
         }
+        MainActivity.settingsSaved()
         saved()
     }
 
@@ -1665,7 +1689,7 @@ class SettingsActivity : Activity() {
             if (runCatching { store.setWebDownloadsEnabled(it) }.isFailure) {
                 toast("Couldn’t save the change.")
                 draw()
-            }
+            } else if (!it) MainActivity.settingsSaved()
         })
         box.addView(Ui.foldText(this, "What this does", "$DOWNLOADS_NOTE You can also open Downloads from the menu. Sites that open only during general access can't download."))
         box.addView(switch("Allow removing sites without the PIN", s.userMayRemove) { change(s, s.copy(userMayRemove = it)) })
@@ -2001,6 +2025,8 @@ class SettingsActivity : Activity() {
                             updated.assigning(owner, group)
                         }
                     })
+                    val files = SiteFiles.suggestions(s, owner)
+                    if (files.isNotEmpty()) add("Review suggested site files" to { suggestFiles(s, owner, files) })
                     add("Allow a host for parts of this page" to { editExtra(s, owner) })
                 }
                 if (mayBlock) add("Move to block list" to { confirmBlock(r, move = true) })
@@ -2072,7 +2098,119 @@ class SettingsActivity : Activity() {
         showGroupDialog(s, chooser, "Choose time group")
     }
 
+    private val zoneFinder by lazy { ZoneFinder(this) }
+    private var requestedTravel: Boolean? = null
+
+    private fun zoneOptions() {
+        if (!unlocked) return
+        val choices = column().apply {
+            setPadding(dp(20), dp(8), dp(20), dp(8))
+            addView(optionNote("One zone sets all weekly hours, pauses and daily resets. Changing the phone’s clock or zone won’t change these rules."))
+            addView(destination("Choose a fixed zone", "Use the same local hours everywhere. No location needed.") { pickZone() })
+            addView(destination("Detect once", "Use approximate location once, then keep that zone.") { requestZone(false) })
+            addView(destination("Follow my location", "Check approximate location when the browser opens and about every 30 minutes while in use.") { requestZone(true) })
+            addView(optionNote("The browser checks a map on this device and saves only the zone. Near a border or without a reliable location, it keeps the last zone. Sites cannot use this permission."))
+        }
+        settingsDialog().setTitle("Schedule time zone").setView(ScrollView(this).apply { addView(choices) })
+            .setNegativeButton("Close", null).show()
+    }
+
+    private fun pickZone() {
+        val zones = (java.time.ZoneId.getAvailableZoneIds().filter { '/' in it && !it.startsWith("Etc/") }.sorted()
+            .let { listOf(ScheduleTime.zone.id, "UTC") + it }).distinct()
+        val names = zones.map { it.replace('_', ' ').replace("/", " / ") }
+        val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
+        val input = field("Search by city or region").apply {
+            addTextChangedListener(object : android.text.TextWatcher {
+                override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
+                override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
+                override fun afterTextChanged(s: android.text.Editable?) { adapter.filter.filter(s) }
+            })
+        }
+        val list = ListView(this).apply { this.adapter = adapter }
+        val dialog = settingsDialog().setTitle("Choose a fixed zone").setView(column().apply {
+            setPadding(dp(16), 0, dp(16), 0)
+            addView(input)
+            addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
+        }).setNegativeButton("Cancel", null).show()
+        list.setOnItemClickListener { _, _, index, _ ->
+            val id = zones[names.indexOf(adapter.getItem(index))]
+            dialog.dismiss()
+            confirmZone(java.time.ZoneId.of(id), false)
+        }
+    }
+
+    private fun requestZone(travel: Boolean) {
+        if (!unlocked || screen != Screen.GROUPS) return
+        if (!zoneFinder.permitted()) {
+            requestedTravel = travel
+            requestPermissions(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION), ZONE_PERMISSION)
+            return
+        }
+        val progress = settingsDialog().setMessage("Checking your approximate location…")
+            .setNegativeButton("Cancel") { _, _ -> zoneFinder.cancel() }.setOnCancelListener { zoneFinder.cancel() }.show()
+        zoneFinder.detect { zone ->
+            if (!progress.isShowing || !unlocked || screen != Screen.GROUPS) return@detect
+            progress.dismiss()
+            when {
+                zone != null -> confirmZone(zone, travel)
+                travel && zoneFinder.permitted() -> confirmZone(ScheduleTime.zone, true, pendingFix = true)
+                else -> toast("No clear zone found. The saved zone is unchanged.")
+            }
+        }
+    }
+
+    override fun onRequestPermissionsResult(code: Int, permissions: Array<out String>, grants: IntArray) {
+        super.onRequestPermissionsResult(code, permissions, grants)
+        if (code != ZONE_PERMISSION) return
+        val travel = requestedTravel ?: return
+        requestedTravel = null
+        if (zoneFinder.permitted()) requestZone(travel)
+        else toast("Location is off. You can choose a fixed zone.")
+    }
+
+    private fun confirmZone(zone: java.time.ZoneId, travel: Boolean, pendingFix: Boolean = false) {
+        if (!unlocked || screen != Screen.GROUPS) return
+        val mode = if (travel) "Follow my location" else "Fixed zone"
+        val code = if (approval.enabled) pinField("Authenticator code") else null
+        val now = ScheduleTime.now(zone)?.let { TimeWindow.format(it.toLocalTime(), resources.configuration.locales[0], DateFormat.is24HourFormat(this)) }
+        val dialog = settingsDialog().setTitle("Use ${zone.id}?").setView(ScrollView(this).apply {
+            addView(column().apply {
+                setPadding(dp(22), dp(6), dp(22), dp(6))
+                if (pendingFix) addView(optionNote("No clear location yet. Keep this zone until the browser detects one."))
+                addView(text(mode + (now?.let { " · $it" } ?: "") + "\nApplies to all time groups. Used minutes carry over. Existing pauses keep their deadlines.", 16f))
+                if (code != null) {
+                    addView(optionNote("Confirm this zone and mode with your trusted partner before using a code."))
+                    addView(code)
+                }
+            })
+        }).setPositiveButton("Use zone", null).setNegativeButton("Cancel", null).show()
+        if (code != null) approval.reserve("zone:$travel:${zone.id}")
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!unlocked || screen != Screen.GROUPS || !dialog.isShowing || (code != null) != approval.enabled) return@setOnClickListener
+            if (code != null) {
+                val problem = runCatching { approval.confirmZone(zone.id, travel, code.text.toString(), waitingClock()) }
+                    .getOrElse { "Authenticator unavailable." }
+                if (problem != null) { code.text.clear(); code.error = problem; return@setOnClickListener }
+            }
+            if (!BrowserClock.select(this, zone, travel)) return@setOnClickListener toast("Couldn’t save the schedule zone.")
+            store.review.changed("Schedule time zone · $mode · ${zone.id}")
+            closeAdminDialogs()
+            draw()
+        }
+    }
+
     private fun timeGroupsSection(s: Settings) = column().apply {
+        val mode = when {
+            !BrowserClock.followsLocation(context) -> "Fixed"
+            !zoneFinder.permitted() -> "Location off · keeping last zone"
+            else -> "Follow my location"
+        }
+        val time = ScheduleTime.now()?.let { TimeWindow.format(it.toLocalTime(), resources.configuration.locales[0], DateFormat.is24HourFormat(context)) }
+        val status = mode + " · " + ScheduleTime.zone.id + " · " + (time ?: "Waiting for network time")
+        if (unlocked) addView(destination("Schedule time zone", status, ::zoneOptions))
+        else addView(optionNote(status))
+        if (time == null) addView(optionNote(ScheduleTime.UNAVAILABLE))
         if (unlocked) addView(Ui.button(this@SettingsActivity, "Add time group") { editGroup(s) })
         else addView(unlockButton())
         if (s.timeGroups.isEmpty()) addView(empty("No time groups yet."))
@@ -2087,7 +2225,8 @@ class SettingsActivity : Activity() {
                 count(allows, "allowlist entry", "allowlist entries").takeIf { allows > 0 },
                 count(blocks, "block", "blocks").takeIf { blocks > 0 },
             ).joinToString(" · ").ifEmpty { "No assignments" }
-            val shared = group.activeLimit?.let { "${limits?.remainingMinutes(group.name)} of ${it.minutes} min left today" }
+            val shared = group.activeLimit?.let { limits?.remainingMinutes(group.name)?.let { left -> "$left of ${it.minutes} min left today" }
+                ?: "Waiting for network time" }
             val note = (listOfNotNull(group.pause?.let(::pauseLabel), uses, shared) + group.windows.map(::windowLabel)).joinToString("\n")
             if (unlocked) addView(row(group.name, note, Ui.button(this@SettingsActivity, "Edit") { editGroup(s, group) }
                 .apply { contentDescription = "Edit ${group.name}" }))
@@ -2250,7 +2389,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun pauseLabel(pause: GroupPause) = pause.until?.let {
-        "Paused until " + Ui.openingTime(this, it.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime())
+        "Paused until " + Ui.openingTime(this, it.atZone(ScheduleTime.zone).toLocalDateTime())
     } ?: "Paused until resumed with the PIN"
 
     private fun blockListSection(s: Settings) = column().apply {
@@ -2297,7 +2436,7 @@ class SettingsActivity : Activity() {
             refreshAt(blocks.first().value)
             addView(heading("Paused sites and pages"))
             for ((r, end) in blocks) {
-                val local = end.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()
+                val local = end.atZone(ScheduleTime.zone).toLocalDateTime()
                 val note = "${r.blockNote()} · Until ${Ui.openingTime(this@SettingsActivity, local)}"
                 val block = if (actions != null && !s.explicitlyBlocks(r))
                     pauseButton("Block instead", "${r.name} ${r.blockNote()}") {
@@ -2348,7 +2487,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun confirmGroupPause(s: Settings, group: TimeGroup) {
-        val now = ZonedDateTime.now()
+        val now = ScheduleTime.now() ?: return toast(ScheduleTime.UNAVAILABLE)
         val end = group.pauseEnd(now)
         val members = s.hours.values.count { it == group.name }
         val scope = listOfNotNull(
@@ -2365,7 +2504,7 @@ class SettingsActivity : Activity() {
         fun pause(until: ZonedDateTime?) {
             dialog.dismiss()
             val list = store.settings()
-            if (list != s || (!unlocked && !s.userMayBlock) || (until != null && group.pauseEnd(ZonedDateTime.now()) != until)) {
+            if (list != s || (!unlocked && !s.userMayBlock) || (until != null && ScheduleTime.now()?.let(group::pauseEnd) != until)) {
                 toast("The group or its hours changed. Choose the pause again.")
                 draw()
                 return
@@ -2764,8 +2903,9 @@ class SettingsActivity : Activity() {
                     return@setItems
                 }
                 val old = store.list() ?: Settings.starter
+                val new = part.settings.keepingLimitIds(old)
                 fun save(optOut: Boolean = false) {
-                    if (!change(old, part.settings, recordOrder = false, beforeSave = { saveSafeBrowsingOptOut(optOut) })) {
+                    if (!change(old, new, recordOrder = false, beforeSave = { saveSafeBrowsingOptOut(optOut) })) {
                         listNote = "“${part.name}” wasn't imported: $listNote"
                         draw()
                         return
@@ -2779,13 +2919,16 @@ class SettingsActivity : Activity() {
                     listNoteIsProblem = false
                     draw()
                 }
+                // The file may be old or edited by hand, so the trusted partner sees what it changes first.
+                val changes = AdminReview.changes(old, new)
                 // A copy that turns general access on asks the trusted partner first, as Browser mode does.
                 settingsDialog().setTitle("Replace your lists and rules?")
-                    .setMessage("This will replace your allowlist, blocks, schedules and site rules with “${part.name}”.")
+                    .setMessage("This will replace your allowlist, blocks, schedules and site rules with “${part.name}”.\n\n" +
+                        if (changes.isEmpty()) "Nothing would change." else "What changes:\n" + changes.joinToString("\n") { "• $it" })
                     .setNegativeButton("Cancel", null).setPositiveButton("Replace") { _, _ ->
                         if (unlocked) {
-                            if (old.generalAccessGroup == null && part.settings.generalAccessGroup != null)
-                                confirmGeneralAccess(part.settings, ::save) { draw() }
+                            if (old.generalAccessGroup == null && new.generalAccessGroup != null)
+                                confirmGeneralAccess(new, ::save) { draw() }
                             else save()
                         }
                     }.show()
@@ -3098,7 +3241,7 @@ class SettingsActivity : Activity() {
             prefs.edit().putBoolean(MainActivity.DESKTOP_ENABLED, enabled).apply()
             desktopDefault.visibility = if (enabled) View.VISIBLE else View.GONE
         })
-        box.addView(text(Ui.menuReference(this, "Open ⋮ and hold Reload to switch Desktop site on or off for this tab. Turning off desktop mode returns all tabs to mobile view.", 14f, Ui.GREY), 14f).apply {
+        box.addView(text(Ui.menuReference(this, "Open ⋮ and hold Reload to switch Desktop site on or off for this tab. Hold it again for rotation and Fit 16:9 game. Pinch to zoom and drag with two fingers to pan. Turning off desktop mode returns all tabs to mobile view.", 14f, Ui.GREY), 14f).apply {
             setTextColor(Ui.GREY)
         })
         box.addView(desktopDefault)
@@ -3377,6 +3520,24 @@ class SettingsActivity : Activity() {
     }
 
     /** Allow a host for one site's or page's parts only. */
+    private fun suggestFiles(s: Settings, owner: String, files: List<Entry>) {
+        val chosen = BooleanArray(files.size) { true }
+        settingsDialog().setTitle("Files for " + Settings.ownerName(owner))
+            .setMultiChoiceItems(files.map { it.host }.toTypedArray(), chosen) { _, index, checked -> chosen[index] = checked }
+            .setPositiveButton("Review") { _, _ ->
+                val picked = files.filterIndexed { i, _ -> chosen[i] }
+                if (picked.isEmpty()) return@setPositiveButton
+                settingsDialog().setTitle("Allow these hosts for this entry?")
+                    .setMessage("These hosts can receive requests and supply pictures, scripts and data to " +
+                        Settings.ownerName(owner) + ". This won’t open their pages or embedded frames. " +
+                        "You can remove each host separately.\n\n" + picked.joinToString("\n") { it.host })
+                    .setPositiveButton("Allow files") { _, _ ->
+                        if (unlocked && store.list() == s) change(s, picked.fold(s) { rules, entry -> rules.withExtra(owner, entry) })
+                        else toast("The list or PIN session changed. Review the hosts again.")
+                    }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton("Cancel", null).show()
+    }
+
     private fun editExtra(s: Settings, owner: String) {
         val field = field("cdn.example.net").apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
         val problem = text("", 14f).apply { setTextColor(Ui.RED) }
@@ -3497,6 +3658,7 @@ class SettingsActivity : Activity() {
         private const val VERSES_LOAD = 4
         private const val SAVE_ENGINE_NOTICES = 5
         private const val SAVE_DOWNLOAD = 6
+        private const val ZONE_PERMISSION = 7
         internal const val ENTRY_SCREEN = "entry-screen"
         internal const val ALLOW_ENTRY = "allow-entry"
         internal const val PAGE_TO_BLOCK = "page-to-block"

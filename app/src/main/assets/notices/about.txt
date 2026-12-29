@@ -16,7 +16,15 @@ The trusted partner’s PIN protects changes inside this browser. The PIN and li
 
 The allowlist, PIN hash, bookmarks, open tabs, visit counts and preferences are stored on this device. Nothing is sent to the developer or reported to your trusted partner. There is no developer account, advertising or analytics. Sites you open receive ordinary web requests, including your IP address; they have their own privacy policies. Files you select on a website may be uploaded by that website. {safe-browsing} The full policy, with how to remove your information and how to contact us, is under Privacy policy above.
 
+Time groups use Android network time when available. If a time is needed and Android has none, the app can request the time from Google’s www.gstatic.com over HTTPS. Google receives the connection’s IP address. This request carries no visited addresses or location.
+
+The schedule zone starts fixed. Detect once and Follow my location use optional approximate location while the app is open. The app checks a map on this device and keeps the zone without saving coordinates. Web pages cannot use the permission.
+
 {now}
+
+## Time zone map
+
+The offline map is adapted from [Timezone Boundary Builder 2026f](https://github.com/evansiroky/timezone-boundary-builder/releases/tag/2026f). © [OpenStreetMap contributors](https://www.openstreetmap.org/copyright) and Timezone Boundary Builder contributors. This separate database is available under the [Open Database License 1.0](https://opendatacommons.org/licenses/odbl/1-0/) as assets/zone-map.bin in the APK.
 
 ## This app's licence
 

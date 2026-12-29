@@ -73,8 +73,11 @@ class Pages(entries: Collection<Page>) {
     val entries: List<Page> = entries.distinct()
     private val byHost = this.entries.groupBy { it.host }
     private val restrictedPaths by lazy {
-        byHost.mapValues { (_, pages) -> pages.map { normalizedRestrictionPath(it.path) to it } }
+        this.entries.groupBy { SamePage.host(it.host) }
+            .mapValues { (_, pages) -> pages.map { normalizedRestrictionPath(it.path)?.let(SamePage::path) to it } }
     }
+    /** The YouTube videos these entries name, whichever of their addresses was written down. */
+    private val restrictedVideos by lazy { this.entries.mapNotNullTo(mutableSetOf(), ::videoOf) }
 
     fun allows(url: String): Boolean {
         val a = Allowlist.parseAddress(url, assumeHttps = false) ?: return false
@@ -91,14 +94,24 @@ class Pages(entries: Collection<Page>) {
         }
     }
 
-    /** Deny matching paths across ports and spellings that common servers treat as equivalent. */
+    /**
+     * Deny matching paths across ports and spellings that common servers treat as equivalent, and at
+     * the page's other addresses ([SamePage]).
+     */
     internal fun restricts(a: Allowlist.Address): Boolean {
-        val paths = restrictedPaths[a.host] ?: return false
-        val path = normalizedRestrictionPath(a.rest.substringBefore('?').substringBefore('#')) ?: return true
-        // One item blocked: its values anywhere in the address, or an address that can't be read, is it.
         val given by lazy { paramsOf(queryPart(a.rest)) }
+        val written = a.rest.substringBefore('?').substringBefore('#')
+        if (restrictedVideos.isNotEmpty() && SamePage.isYouTube(a.host)) {
+            val path = normalizedRestrictionPath(written) ?: return true
+            if (SamePage.videos(a.host, path, given.orEmpty()).any { it in restrictedVideos }) return true
+        }
+        val paths = restrictedPaths[SamePage.host(a.host)] ?: return false
+        val path = normalizedRestrictionPath(written)?.let(SamePage::path) ?: return true
+        // One item blocked: its values anywhere in the address, or an address that can't be read, is it.
         return paths.any { (it, page) ->
             if (it == null) return@any true
+            // A video in the path is matched by its ID above: another one's can differ by capitals alone.
+            if (page.query.isEmpty() && videoOf(page) != null) return@any false
             if (page.path == "/" && page.query.isEmpty()) return@any path.isEmpty()
             if (page.query.isEmpty()) return@any path == it || path.startsWith("$it/")
             path.ifEmpty { "/" } == it.ifEmpty { "/" } && given.let { g -> g == null || page.params.all { p -> p in g } }
@@ -140,6 +153,10 @@ class Pages(entries: Collection<Page>) {
                 }
             }.joinToString("&")
         }
+
+        /** The one YouTube video [page] names, or null: a channel, a playlist, a page elsewhere. */
+        internal fun videoOf(page: Page): String? = normalizedRestrictionPath(page.path)
+            ?.let { SamePage.videos(page.host, it, page.params) }?.singleOrNull()
 
         private fun keepOnly(host: String, path: String) = KEEP_ONLY.entries
             .firstOrNull { (site, _) -> (host == site.first || host.endsWith("." + site.first)) && path.trimEnd('/') == site.second }?.value
@@ -193,9 +210,13 @@ class Pages(entries: Collection<Page>) {
             return normalized.replace(REPEATED_SLASH, "/").trimEnd('/')
         }
 
+        /** Where YouTube streams its videos from. Without it a video on an approved page only spins. */
+        internal val YOUTUBE_VIDEO = Allowlist.Entry("googlevideo.com", subdomains = true)
+
         /** Sites whose pages load their parts from another host of the same company. */
         private val COMPANIONS = mapOf(
             "bandcamp.com" to listOf(Allowlist.Entry("bcbits.com", subdomains = true)),
+            "youtube.com" to listOf(YOUTUBE_VIDEO),
         )
 
         /**
@@ -204,11 +225,13 @@ class Pages(entries: Collection<Page>) {
          * is watching from www.google.com/js/th/; refused, it stopped each video after about a minute
          * with "Something went wrong. Refresh or try again later." Its buttons' icons (play, full
          * screen, a pop-up's close) come from Google's icon service and YouTube's image folder on
-         * gstatic.com; refused, the buttons were there but blank.
+         * gstatic.com; refused, the buttons were there but blank. A video embedded in another site makes
+         * that check at jnn-pa.googleapis.com instead; refused, it stopped after 45 seconds.
          */
         private val COMPANION_PAGES = mapOf(
             "youtube.com" to listOf(
                 Page("www.google.com", "/js/th"),
+                Page("jnn-pa.googleapis.com", "/\$rpc/google.internal.waa.v1.Waa"),
                 Page("fonts.gstatic.com", "/s/i"),
                 Page("www.gstatic.com", "/youtube/img"),
             ),

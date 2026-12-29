@@ -64,6 +64,7 @@ internal fun settingsIndex(safeBrowsing: Boolean, previews: Boolean) = buildList
     item(BLOCK_LIST, "Resume a pause", "Block list", "Unlock with the PIN, then tap Resume beside the pause.",
         aliases = "undo temporary block unpause unblock site page group")
     item(GROUPS, "Time groups", aliases = "days windows hours access schedule")
+    item(GROUPS, "Schedule time zone", "Time groups", aliases = "clock network time location travel automatic fixed")
     item(GROUPS, "Shared daily limit", "Time groups", "Add or edit a time group", "minutes budget timer cumulative")
     item(GROUPS, "Time remaining warning", "Time groups", "Enable a shared daily limit in a group", "minutes reminder alert")
     item(RULES, "YouTube without the pull", "YouTube", aliases = "focus hide disable youtube shorts comments recommendations related videos")
@@ -138,6 +139,7 @@ internal fun settingsIndex(safeBrowsing: Boolean, previews: Boolean) = buildList
     browser(PRIVACY, "Use temporary site data", aliases = "privacy private cookies")
     browser(PRIVACY, "Allow desktop mode", hint = "Open the menu and hold Reload to change this tab.",
         aliases = "mobile user agent this tab long press hold reload per tab")
+    browser(PRIVACY, "Fit 16:9 game", "Allow desktop mode", "Hold Reload on a desktop tab.", "zoom pinch pan rotation landscape portrait")
     browser(PRIVACY, "Ask for desktop sites in new tabs", "Allow desktop mode", hint = "Enable Allow desktop mode first.",
         aliases = "mobile user agent desktop versions of sites")
     if (safeBrowsing) browser(PRIVACY, "Google Safe Browsing", SafeBrowsing.SETTING, aliases = "privacy general access allowlist only")

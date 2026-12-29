@@ -21,7 +21,7 @@ internal class VideoFill(
 ) : WebExtension.MessageDelegate {
     private val ports = mutableSetOf<WebExtension.Port>()
 
-    val on: Boolean get() = Ui.prefs(context).getBoolean(PREF, false)
+    val on: Boolean get() = FullScreenVideo.lent?.fitted != true && Ui.prefs(context).getBoolean(PREF, false)
 
     /** The page is in the picture-in-picture window, or about to be: it shows only its video. Not remembered. */
     var pip = false

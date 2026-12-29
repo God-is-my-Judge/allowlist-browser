@@ -130,6 +130,9 @@ class BrowserFeaturesTest {
         assertNull(Totp.exact(example, pending, base.copy(blockedSites = listOf(example.entry))))
         val media = Request.parse("album.bandcamp.com")!!
         assertNull(Totp.exact(media, listOf(media), base))
+        // YouTube brings only its video streams, so a code still works for it.
+        val youTube = Request.parse("m.youtube.com")!!
+        assertEquals("m.youtube.com", Totp.exact(youTube, listOf(youTube), base.copy(sites = emptyList()))?.name)
         assertTrue(Totp.canReserve(2, 1, 1, "other.org", exact.name))
         assertTrue(Totp.canReserve(2, 1, 2, exact.name, exact.name))
         assertFalse(Totp.canReserve(2, 1, 2, "other.org", exact.name))

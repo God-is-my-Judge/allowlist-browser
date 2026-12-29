@@ -42,7 +42,7 @@ class Policy(
     private val blockedSites: Allowlist = Allowlist(emptyList()),
     private val blockedPages: Pages = Pages(emptyList()),
     private val timed: List<TimedEntries> = emptyList(),
-    private val now: () -> ZonedDateTime = { ZonedDateTime.now() },
+    private val now: () -> ZonedDateTime? = { ScheduleTime.now() },
     private val timedBlocks: List<TimedEntries> = emptyList(),
     private val generalAccess: TimeGroup? = null,
     private val pause: GeneralAccessPause = GeneralAccessPause.None,
@@ -71,6 +71,7 @@ class Policy(
     private fun pageProblem(address: Allowlist.Address, at: ZonedDateTime?): String? {
         return restriction(address, at) ?: when {
             isListed(address) || generalIsOpen(at) -> null
+            generalAccess != null && at == null -> ScheduleTime.UNAVAILABLE
             generalAccess != null && at != null && (pause.activeAt(at.toInstant()) || generalAccess.pausedAt(at)) ->
                 "General access is paused."
             generalLimitReached(at) -> "Daily time limit reached."
@@ -108,6 +109,16 @@ class Policy(
         return boundaries(address, at).firstOrNull { pageProblem(address, it) == null }?.toLocalDateTime()
     }
 
+    /** A missing network sample cannot tell us when a saved tab will reopen. Keep its address
+     * with a refusal screen, so a reboot offline does not discard it. Never keep a permanent block. */
+    internal fun keepClosedTab(url: String): Boolean {
+        val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return false
+        if (time() != null) return nextOpening(url) != null
+        if (pageProblem(address, null) != ScheduleTime.UNAVAILABLE) return false
+        return isListed(address) || generalAccess != null &&
+            pause != GeneralAccessPause.Manual && pause != GeneralAccessPause.UntilPin
+    }
+
     /** End a one-time block only at a real reopening of this page. An unrelated general
      * access window, or a second window overlapping the current one, is not a reopening. */
     fun nextScheduledOpening(url: String): ZonedDateTime? = pauseEnd(url, midnightForListed = false)
@@ -116,7 +127,7 @@ class Policy(
      * Never borrow an unrelated general access window or replace a live restriction. */
     internal fun pauseEnd(url: String, midnightForListed: Boolean = true): ZonedDateTime? {
         val address = Allowlist.parseAddress(url, assumeHttps = false) ?: return null
-        val at = now()
+        val at = now() ?: return null
         if (pageProblem(address, at) != null) return null
         return boundaries(address, at).firstOrNull {
             pageProblem(address, it.minusNanos(1)) != null && pageProblem(address, it) == null
@@ -148,7 +159,14 @@ class Policy(
             return "YouTube Shorts are hidden in Admin › Site rules."
         }
         if (blockedSites.allows(address) || blockedPages.restricts(address)) return "On the block list."
-        val wall = at?.toLocalDateTime() ?: return null
+        if (at == null) {
+            // Unknown after reboot: only the rules which need a clock stay closed.
+            return ScheduleTime.UNAVAILABLE.takeIf {
+                timed.any { it.matches(address) } || timedBlocks.any { it.matches(address) } ||
+                    temporary.any { (_, matches) -> matches(address) }
+            }
+        }
+        val wall = at.toLocalDateTime()
         if (temporary.any { (end, matches) -> at.toInstant() < end && matches(address) })
             return "Temporarily on the block list."
         if (limits?.reached(address, wall.toLocalDate()) == true) return "Daily time limit reached."
@@ -190,7 +208,8 @@ class Policy(
         else allowsEmbedded(url, top, frame = true)
 
     private fun topRestricted(top: String?, at: ZonedDateTime?): Boolean {
-        if (blockedSites.entries.isEmpty() && blockedPages.entries.isEmpty() && at == null) return false
+        if (blockedSites.entries.isEmpty() && blockedPages.entries.isEmpty() && at == null &&
+            timed.isEmpty() && timedBlocks.isEmpty() && temporary.isEmpty() && generalAccess == null) return false
         val address = top?.let { Allowlist.parseAddress(it, assumeHttps = false) } ?: return false
         return restriction(address, at) != null ||
             (generalAccess != null && !generalIsOpen(at) && !isListed(address))

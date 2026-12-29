@@ -14,6 +14,7 @@ import android.content.Context
  */
 class CountJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
+        BrowserClock.initialize(this)
         if (Store(filesDir).tick(waitingClock()) == null) stop(this)
         return false
     }

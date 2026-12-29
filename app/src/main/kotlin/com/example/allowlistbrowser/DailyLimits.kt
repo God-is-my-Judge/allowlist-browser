@@ -1,5 +1,6 @@
 package com.example.allowlistbrowser
 
+import java.time.ZoneId
 import java.time.LocalDate
 import java.time.ZonedDateTime
 import java.util.UUID
@@ -26,9 +27,11 @@ data class DailyLimit(
 
 /**
  * One clock for all tabs, including the video window. Only the current day's totals for configured
- * groups are saved. Elapsed time measures visits. The wall clock decides the day.
+ * groups are saved. Elapsed time measures visits. The protected schedule clock decides the day.
  */
-class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", private val review: AdminReview? = null) {
+class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", private val review: AdminReview? = null,
+    asOf: ZonedDateTime? = null,
+) {
     private class Rule(val group: TimeGroup, val limit: DailyLimit, private val members: TimedEntries?) {
         fun matches(a: Allowlist.Address) = members?.matches(a) == true
         var used = 0L
@@ -53,6 +56,8 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
     private val sites = settings.sitesList()
     private val pages = settings.pagesList()
     private var date = today
+    // Compare both ends in the same zone. Crossing a date line alone must not refill a budget.
+    private var countedZone: ZoneId? = null
     private var active = emptySet<Rule>()
     private var previous = 0L
     private var lastSave = 0L
@@ -63,7 +68,18 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
     init {
         val byId = rules.values.associateBy { it.limit.id.toString() }
         val rows = saved.lineSequence().iterator()
-        if (rows.hasNext() && rows.next() == today.toString()) for (row in rows) {
+        val priorDate = if (rows.hasNext()) rows.next() else ""
+        val priorZone = saved.lineSequence().firstOrNull { it.startsWith("zone ") }
+            ?.removePrefix("zone ")?.let { runCatching { ZoneId.of(it) }.getOrNull() }
+        // Check for midnight in the zone that owned the budget. Rebase the retained
+        // total to today's local date so changing zones never grants another full allowance.
+        val compareDay = if (asOf != null && priorZone != null)
+            asOf.withZoneSameInstant(priorZone).toLocalDate() else today
+        countedZone = asOf?.zone ?: priorZone
+        // A saved day still to come means the clock was ahead and has been put right. Keep the total
+        // until the next midnight: going back to a day never grants its allowance again.
+        val prior = runCatching { LocalDate.parse(priorDate) }.getOrNull()
+        if (prior != null && prior >= compareDay) for (row in rows) {
             val fields = row.split('\t')
             if (fields.size != 3) continue
             val rule = byId[fields[0]] ?: byId[DailyLimit.legacyId(fields[0]).toString()] ?: continue
@@ -75,6 +91,7 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
 
     fun encode() = buildString {
         append(date).append('\n')
+        countedZone?.let { append("zone ").append(it.id).append('\n') }
         for (rule in rules.values) if (rule.used > 0) {
             append(rule.limit.id).append('\t').append(rule.used).append('\t').append(rule.warnedAt).append('\n')
         }
@@ -100,15 +117,18 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
         var delta = (elapsed - previous).coerceAtLeast(0)
         previous = elapsed
         review?.charge(countedGroups, delta, now)
-        val rollover = date != now.toLocalDate()
+        val oldLocal = now.withZoneSameInstant(countedZone ?: now.zone)
+        val rollover = date != oldLocal.toLocalDate()
+        val changedDay = rollover || date != now.toLocalDate() || countedZone != null && countedZone != now.zone
+        date = now.toLocalDate()
+        countedZone = now.zone
         if (rollover) {
-            date = now.toLocalDate()
             for (rule in rules.values) { rule.used = 0; rule.warnedAt = 0 }
-            val sinceMidnight = now.toInstant().toEpochMilli() - date.atStartOfDay(now.zone).toInstant().toEpochMilli()
+            val sinceMidnight = now.toInstant().toEpochMilli() - oldLocal.toLocalDate().atStartOfDay(oldLocal.zone).toInstant().toEpochMilli()
             delta = minOf(delta, sinceMidnight)
         }
         val warnings = mutableListOf<String>()
-        var recheck = rollover
+        var recheck = changedDay
         for (rule in active) {
             rule.used = minOf(rule.limit.duration, rule.used + delta)
             if (rule.reached) recheck = true

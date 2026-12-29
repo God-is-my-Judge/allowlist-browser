@@ -49,7 +49,7 @@ class Store(private val dir: File) {
             GeneralAccessPause.None -> "General access resumed"
             GeneralAccessPause.UntilPin -> "General access paused until PIN entry"
             GeneralAccessPause.Manual -> "General access paused until manually resumed"
-            is GeneralAccessPause.UntilOpening -> "General access paused until ${pause.opening.atZone(java.time.ZoneId.systemDefault()).toLocalDateTime()}"
+            is GeneralAccessPause.UntilOpening -> "General access paused until ${pause.opening.atZone(ScheduleTime.zone).toLocalDateTime()}"
         })
         true
     }
@@ -309,14 +309,16 @@ class Store(private val dir: File) {
 
     /** Only the browser starting with the active list prunes old totals. Settings may be editing a pending list. */
     fun dailyLimits(s: Settings, starting: Boolean = false): DailyLimits? {
+        // No date means no pruning and no writes. Policy holds timed entries until a sample arrives.
+        val now = ScheduleTime.now() ?: return null
         if (s.timeGroups.none { it.activeLimit != null }) {
             if (starting && dailyFile.exists()) dailyFile.delete()
             if (starting && (s.hours.isNotEmpty() || s.generalAccessGroup != null))
-                return DailyLimits(s, java.time.LocalDate.now(), review = review)
+                return DailyLimits(s, now.toLocalDate(), review = review)
             return null
         }
         val saved = if (dailyFile.isFile) dailyFile.readText() else ""
-        val clock = DailyLimits(s, java.time.LocalDate.now(), saved, review.takeIf { starting })
+        val clock = DailyLimits(s, now.toLocalDate(), saved, review.takeIf { starting }, now)
         if (starting && saved.isNotEmpty() && saved != clock.encode()) saveDailyTime(clock)
         return clock
     }

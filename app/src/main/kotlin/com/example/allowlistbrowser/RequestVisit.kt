@@ -20,7 +20,6 @@ import java.net.SocketTimeoutException
 import java.net.URL
 import java.net.UnknownHostException
 import java.time.Instant
-import java.time.ZoneId
 import java.time.ZonedDateTime
 import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLException
@@ -28,7 +27,7 @@ import kotlin.concurrent.thread
 
 internal data class VisitProblem(val reason: String, val until: Instant? = null) {
     fun message(activity: Activity): String = if (until == null) reason else {
-        val end = Ui.openingTime(activity, until.atZone(ZoneId.systemDefault()).toLocalDateTime())
+        val end = Ui.openingTime(activity, until.atZone(ScheduleTime.zone).toLocalDateTime())
         "$reason until $end. To end it early, tap Resume in Settings › Block list."
     }
 }
@@ -36,7 +35,7 @@ internal data class VisitProblem(val reason: String, val until: Instant? = null)
 /** Review is independent of general access. Every address, including redirects, still needs
  * to be inside this request and clear of explicit blocks in both saved lists. */
 internal fun Request.visitProblem(
-    url: String, rules: Settings, now: ZonedDateTime = ZonedDateTime.now(),
+    url: String, rules: Settings, now: ZonedDateTime? = ScheduleTime.now(),
 ): VisitProblem? {
     val a = Allowlist.parseAddress(url, false)
     if (a == null || a.scheme != "https" || a.port != null || '.' !in a.host ||
@@ -51,15 +50,16 @@ internal fun Request.visitProblem(
     if (rules.youtubeFocus && a.isYouTubeShort()) return VisitProblem("YouTube Shorts are hidden in Admin › Site rules.")
     if (Allowlist(rules.blockedSites).allows(a) || Pages(rules.blockedPages).restricts(a))
         return VisitProblem("This address on ${a.host} is on the Block list. Previews also respect scheduled blocks.")
+    if (now == null && rules.hasSchedules()) return VisitProblem(ScheduleTime.UNAVAILABLE)
     val until = rules.temporaryBlocks().filter { (target, end) ->
-        end > now.toInstant() && when (target) {
+        end > (now?.toInstant() ?: Instant.MIN) && when (target) {
             is Request.Site -> Allowlist(listOf(target.entry)).allows(a)
             is Request.Page -> Pages(listOf(target.page)).restricts(a)
             is Request.Extra -> false
         }
     }.values.maxOrNull()
     if (until != null) return VisitProblem("This address on ${a.host} is paused", until)
-    val group = rules.timedAllows().firstOrNull { it.group.pausedAt(now) && it.matches(a) }?.group
+    val group = rules.timedAllows().firstOrNull { now != null && it.group.pausedAt(now) && it.matches(a) }?.group
     if (group != null) return group.pause?.until?.let { VisitProblem("${group.name} is paused", it) }
         ?: VisitProblem("${group.name} is paused. Tap Resume in Settings › Block list to end it.")
     return null

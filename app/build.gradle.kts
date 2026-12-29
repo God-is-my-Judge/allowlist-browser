@@ -20,7 +20,7 @@ val publicKeyPassword = System.getenv("ALLOWLIST_KEY_PASSWORD")?.takeIf { it.isN
 // Google Safe Browsing: the makers' own API key, also outside the repository (Google's terms keep
 // keys out of open-source projects, and the engine's built-in key is Mozilla's, not ours), in
 // ~/.allowlist-release/safebrowsing-key (ALLOWLIST_SAFEBROWSING_KEY overrides it, for testing).
-// Without a valid key the build never offers Safe Browsing and never contacts Google.
+// Without a valid key the build never offers Safe Browsing and never contacts Google for Safe Browsing.
 val safeBrowsingKey = (System.getenv("ALLOWLIST_SAFEBROWSING_KEY")
     ?: File(System.getProperty("user.home"), ".allowlist-release/safebrowsing-key").takeIf { it.isFile }?.readText())
     ?.trim()?.takeIf { Regex("AIza[0-9A-Za-z_-]{35}").matches(it) } ?: ""
@@ -40,8 +40,8 @@ android {
     defaultConfig {
         minSdk = 26          // Android 8.0
         targetSdk = 37
-        versionCode = 89
-        versionName = "0.9.64"
+        versionCode = 90
+        versionName = "0.9.65"
         buildConfigField("String", "SAFE_BROWSING_KEY", "\"$safeBrowsingKey\"")
     }
 

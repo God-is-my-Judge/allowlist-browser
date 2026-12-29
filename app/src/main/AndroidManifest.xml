@@ -2,6 +2,8 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- Only for the optional foreground schedule zone lookup. Websites still have no location API. -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
     <!-- Keeps the hourly count of the first 48 hours going after the phone restarts (CountJob). -->
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <!-- Music keeps playing with the screen locked or another app open, with media controls (MediaService). -->

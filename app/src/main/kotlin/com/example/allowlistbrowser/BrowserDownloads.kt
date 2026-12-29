@@ -18,13 +18,25 @@ internal class BrowserDownloads(
     private val allowed: (String) -> Boolean,
 ) {
     private var confirm: AlertDialog? = null
-    private var saving = false
+    private var current: DownloadAccess? = null
+    val pending get() = current != null
+
+    /** Shares the tab and schedule checks, including while a file is still coming in. */
+    fun recheck() {
+        val request = current ?: return
+        if (!request.check { store.webDownloadsEnabled() && allowed(it) }) dismiss()
+    }
+
+    fun destroy() {
+        current?.cancel()
+        dismiss()
+    }
     private val files = DownloadFiles(activity.filesDir)
 
     fun offer(response: WebResponse, fromActiveTab: Boolean) {
         val stream = response.body ?: return
         fun refuse() { thread { runCatching { stream.close() } } }
-        if (!fromActiveTab || !activity.hasWindowFocus() || confirm != null || saving || response.statusCode !in 200..299) {
+        if (!fromActiveTab || !activity.hasWindowFocus() || pending || response.statusCode !in 200..299) {
             refuse()
             return
         }
@@ -49,29 +61,33 @@ internal class BrowserDownloads(
             message("This download is larger than 25 MB.")
             return
         }
+        val request = DownloadAccess(response.uri)
+        current = request
         var accepted = false
         confirm = AlertDialog.Builder(activity).setTitle("Save download?")
             .setMessage("$name\n${Allowlist.parseAddress(response.uri)?.host.orEmpty()}")
             .setNegativeButton("Cancel", null)
             .setPositiveButton("Save") { _, _ ->
-                if (!store.webDownloadsEnabled() || !allowed(response.uri)) return@setPositiveButton
+                if (!store.webDownloadsEnabled() || !request.check(allowed)) return@setPositiveButton
                 accepted = true
-                saving = true
                 response.setReadTimeoutMillis(20_000)
                 thread {
-                    val temporary = runCatching { stream.use { files.stage(it, name, mime, response.uri) } }.getOrNull()
+                    val temporary = runCatching { stream.use { files.stage(it, name, mime, response.uri, request::cancelled) } }.getOrNull()
                     activity.runOnUiThread {
-                        saving = false
+                        current = null
                         val kept = temporary != null && !activity.isDestroyed && store.webDownloadsEnabled() &&
-                            allowed(response.uri) && files.finish(temporary)
+                            request.check(allowed) && files.finish(temporary)
                         if (!kept) temporary?.deleteRecursively()
-                        if (!activity.isDestroyed) message(if (kept) "Saved to Downloads." else "Couldn’t save this download.")
+                        if (!activity.isDestroyed && !request.cancelled()) message(if (kept) "Saved to Downloads." else "Couldn’t save this download.")
                     }
                 }
             }.create().also { dialog ->
                 dialog.setOnDismissListener {
                     confirm = null
-                    if (!accepted) refuse()
+                    if (!accepted) {
+                        current = null
+                        refuse()
+                    }
                 }
                 dialog.show()
             }
@@ -81,6 +97,19 @@ internal class BrowserDownloads(
     fun dismiss() { confirm?.dismiss() }
 }
 
+/** Once access ends the transfer stays cancelled, even if the next window opens before the stream finishes. */
+internal class DownloadAccess(private val url: String) {
+    @Volatile private var closed = false
+    fun cancelled() = closed
+    fun cancel() { closed = true }
+
+    // Rules are evaluated on the main thread. The worker observes only the cancellation flag.
+    fun check(allowed: (String) -> Boolean): Boolean {
+        if (!closed && !allowed(url)) cancel()
+        return !closed
+    }
+}
+
 /** Completed downloads are private until the person saves a copy through Android's picker. */
 internal class DownloadFiles(filesDir: File) {
     data class Item(val folder: File, val name: String, val mime: String, val url: String) {
@@ -88,6 +117,19 @@ internal class DownloadFiles(filesDir: File) {
     }
 
     private val dir = File(filesDir, "web-downloads")
+
+    init {
+        // An interrupted download or print job leaves a hidden staging folder. Only look
+        // before this process has started any jobs, never while reopening the Downloads UI.
+        if (opened.add(dir)) for (folder in dir.listFiles().orEmpty()) {
+            if (!folder.isDirectory || !folder.name.startsWith('.')) continue
+            val id = folder.name.drop(1)
+            if (runCatching { UUID.fromString(id).toString() }.getOrNull() != id) continue
+            File(folder, "body").delete()
+            File(folder, "info").delete()
+            folder.delete()
+        }
+    }
 
     fun items(): List<Item> = dir.listFiles().orEmpty().filter { it.isDirectory && !it.name.startsWith(".") }
         .sortedByDescending(File::lastModified).mapNotNull { folder ->
@@ -112,6 +154,7 @@ internal class DownloadFiles(filesDir: File) {
                 while (true) {
                     if (cancelled()) throw java.io.InterruptedIOException("Cancelled")
                     val n = stream.read(buffer)
+                    if (cancelled()) throw java.io.InterruptedIOException("Cancelled")
                     if (n < 0) break
                     bytes += n
                     require(bytes <= minOf(MAX_FILE_BYTES, space))
@@ -129,6 +172,7 @@ internal class DownloadFiles(filesDir: File) {
     fun finish(staged: File): Boolean = staged.renameTo(File(dir, staged.name.removePrefix(".")))
 
     companion object {
+        private val opened = java.util.concurrent.ConcurrentHashMap.newKeySet<File>()
         const val MAX_FILE_BYTES = 25L * 1024 * 1024
         private const val MAX_TOTAL_BYTES = 100L * 1024 * 1024
 

@@ -29,6 +29,8 @@ internal object FullScreenVideo {
         var size: Pair<Int, Int>?,
         /** Its player is playing. */
         var playing: Boolean,
+        val fitted: Boolean,
+        val rotation: DesktopRotation,
         /** The small window's playback buttons and its close button follow this player. */
         val media: () -> org.mozilla.geckoview.MediaSession?,
         val visibilityChanged: () -> Unit,
