@@ -18,20 +18,20 @@ sealed class Request {
 
     data class Site(val entry: Allowlist.Entry) : Request() {
         override val name get() = entry.host
-        override val note get() = if (entry.subdomains) "and its subdomains" else ""
+        override val note get() = if (entry.subdomains) tr("and its subdomains") else ""
         override fun encode() = "site " + Settings.show(entry)
     }
 
     data class Page(val page: Pages.Page) : Request() {
         override val name get() = page.host
-        override val note get() = "only " + page.shown
+        override val note get() = tr("only {0}", page.shown)
         override fun encode() = "page " + page.url
     }
 
     /** A host for the pictures, scripts or sound of one listed site or page ([owner], as in [Settings.extras]). */
     data class Extra(val owner: String, val entry: Allowlist.Entry) : Request() {
         override val name get() = Settings.show(entry)
-        override val note get() = "for " + Settings.ownerName(owner) + " (pictures, scripts and sound only)"
+        override val note get() = tr("for {0} (pictures, scripts and sound only)", Settings.ownerName(owner))
         override fun encode() = "with " + owner + " " + Settings.show(entry)
     }
 
@@ -109,10 +109,10 @@ sealed class Request {
 
         /** Why [r] can't be asked for now, or null if it can. [list] is the list in effect or waiting. */
         fun problem(r: Request, asked: List<Request>, list: Settings?): String? = when {
-            list?.explicitlyBlocks(r) == true -> "That's on the block list."
-            list?.covers(r) == true -> "That's already on the list."
-            r in asked -> "You've already asked for that."
-            asked.size >= MAX -> "That's a lot of requests. Withdraw some first."
+            list?.explicitlyBlocks(r) == true -> tr("That's on the block list.")
+            list?.covers(r) == true -> tr("That's already on the list.")
+            r in asked -> tr("You've already asked for that.")
+            asked.size >= MAX -> tr("That's a lot of requests. Withdraw some first.")
             else -> null
         }
 

@@ -4,6 +4,29 @@ The choices this version makes. The purpose, values and requirements are in
 [CONCEPT.md](CONCEPT.md); anything here can be done differently without changing what the
 Allowlist Browser is.
 
+## One-time address timers
+
+`AccessTimers` uses the same trusted UTC sample as schedules. `allow-until` is a
+separate app-private record. `ListFile` omits it and refuses to import it. A timed
+block reuses the address pause records. Pruning drops deadlines only and never
+writes back the list from the start of a timer. A permanent block cancels any grant
+it fully covers. A shorter overlapping pause leaves a longer grant counting down.
+
+`Policy` checks the clock on each decision. The guard skips caching. `GeckoConfig`
+adds the grant's network hosts and companions only in a time-conditional branch,
+after matching denials. `MainActivity` checks the nearest deadline as well as the
+minute boundary and rechecks open pages, frames, players and downloads. Already
+exported files remain outside browser control. Temporary permissions count as
+listed, like permanent entries, while applicable. Assigned groups still charge time.
+If access continues only through general access, charging switches to that group.
+Without network time a grant cannot open a page and a block cannot expire.
+
+A timer code is never an Admin unlock. `TimerApproval` includes the action,
+address, previous deadline and selected minutes in a local reservation digest.
+The single-use interval and retry state are shared with existing host and zone
+approvals. The app rechecks the current rule and requires the expected deadline.
+The partner still needs to confirm the intended scope and duration directly.
+
 ## Desktop display and suggested files
 
 `DesktopFrame` measures a wide 16:9 GeckoView only in the optional game view. A centered
@@ -15,6 +38,33 @@ and suspends video cropping. Normal browsing retains Gecko's default input and l
 `SiteFiles` offers exact resource hosts after an Admin review. Selection produces ordinary
 `with` entries, with the same guard, block list, backup, and removal behavior as manual
 entries. Sites or pages must already be listed. Helpers cannot open pages or frames.
+A suggestion can cover subdomains (`*.pv-cdn.net`, where Prime Video names a new host for each
+viewer) only on a domain that serves one company. Shared delivery domains such as `akamaized.net` are never
+offered. Checked signed out on 2026-12-29: Prime Video's trailers need all four of its hosts, and
+amazon.com isn't offered the film hosts. In Allowlist only it also passes through amazon.com to sign
+in. The pages `www.amazon.com/ax` and `www.amazon.com/ap` were enough to open it signed out.
+
+## YouTube permissions
+
+Admin reviews the visibility setting and file choices in one dialog. Confirming a
+new YouTube entry saves that address, its optional timer and the checklist together.
+Cancel saves nothing. Settings rechecks the current list, request and unlocked
+session before applying. One-time PIN and authenticator approvals use the saved
+file choices and cannot edit the shared checklist.
+
+`youtube-files` stores known IDs or `none`. Omission preserves the original video
+stream and four companion paths. `YouTubeFile` defines the scopes used in the UI,
+Admin review, network host list, timed grants and request checks. The original
+five permissions work with embedded players. New permissions require an approved
+YouTube top-level address within that grant. They provide resources only. A page,
+frame or download still needs its own permission. General access and independent
+permissions still apply.
+
+On a listed page, Blocked › Review files sends the saved owner and up to 200
+exact refused resource hostnames to the private Settings activity. Frames and
+CAPTCHA stay in their separate controls. Unknown hosts start unchecked, and
+the review never expands a restricted YouTube path to its entire host. Selecting
+a reported host adds an ordinary owner-scoped extra.
 
 ## Build checks for YouTube
 
@@ -27,8 +77,8 @@ and mobile fixtures in a temporary headless profile. An online build also opens 
 mobile watch page and a search for cooking while signed out. It compares visible controls,
 recommendations, comments and Shorts before and after applying the packaged CSS.
 The Shorts fixture checks the playback timer, taps, gestures, captions, Android messages
-and returning to a channel. The live test checks that the mobile player and swipe layer
-stay visible when the buttons disappear.
+and returning to a channel. The live test checks that the mobile player, creator,
+title and swipe layer stay visible when the buttons disappear.
 Detected regressions fail the build. Inconclusive live checks print a warning.
 `./gradlew --offline` skips the public pages. Use
 `REQUIRE_LIVE_YOUTUBE=1 ./gradlew :app:checkYouTubeFocus` to require a live result.
@@ -60,7 +110,7 @@ review shows the affected host and pause deadline or the reason a preview failed
 Optional site approvals use RFC 6238 with a random 160-bit key, SHA-1, six digits and a
 30-second period. The partner enters a manual Base32 key. The app verifies a code and
 imports the key into Android Keystore. The pairing code is consumed. A code reserves
-one pending host for that interval, and the interval is consumed before the list edit.
+one pending host, timer action or zone choice for that interval. The interval is consumed before the edit.
 PIN and code retry delays are separate. No authenticator key or retry state is exported.
 A standard time code carries no address, so the partner must verify the host separately.
 
@@ -274,6 +324,37 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   (`AdminReview.changes`, the same lines as Since last Admin login), since the file may be old or
   edited by hand. A group with the same name keeps its limit ID (`Settings.keepingLimitIds`), so
   the minutes used today still count. The PIN, today's minutes and the time zone aren't in a copy.
+- **Protected video and music (0.9.66).** GeckoView asks for
+  `PERMISSION_MEDIA_KEY_SYSTEM_ACCESS` on each page that wants Widevine. `sitePermissions` denies
+  everything else, and this one too unless `OpenPageAccess.allowsProtectedVideo` finds the top page's
+  site in `Settings.protectedVideo` and the page itself is open now. A frame counts as the page
+  around it, as the engine reports it. Temporary tabs and temporary site data are always refused,
+  so a session meant to leave no trace never starts Android's Widevine setup. The permission is one line per site with the day it was
+  allowed (`protected-video *.example.org<TAB>2026-12-29`), saved with the list and named in
+  `AdminReview`. **Add** in Import leaves it out; **Replace** shows it before it applies. The question
+  appears once per site while the browser stays open, because players often check for support on
+  every page. The PIN screen receives the site alone, compares it again when the PIN is right, and
+  approves nothing else. Taking the permission back reloads the page, which stops the film.
+  - The engine asks Android for the software level (L3), so a service may limit the picture quality.
+  - The engine gives Widevine a random ID per origin (`media.eme.mediadrm.origin-id.enabled`, on by
+    default on Android), kept in the profile's `enumerate_devices.txt`. On the emulator, two allowed
+    sites had different IDs, a refused site had none, and Clear cookies and site data removed them.
+  - Android's Widevine setup is a direct connection from the app to Google. It doesn't pass through
+    the proxy script, so `privacy.html` and the PIN screen say so.
+  - The Android 17 emulator image can't play protected films from an app that targets API 37:
+    its SELinux policy stops the Widevine service from reading the app's shared memory
+    (`avc: denied … EncryptedLinearInputBuffers … tclass=memfd_file`). For a playback test there, use
+    `adb root` and `setenforce 0` after each boot, on the emulator only. If a phone shows the same
+    message, `targetSdk` 36 is the thing to try.
+- **Languages (0.9.67).** `assets/languages/en.json` lists every interface line; each other file
+  holds the translations in the same order, with one 84-passage Bible selection and its notice.
+  A file whose `revision` differs isn't used. The phone's language or the one chosen in Settings
+  decides. AI translated the lines, so every file opens with an `about` field saying so, and the
+  picker and About show the same note. A line that couldn't be trusted stays in English. Words
+  that reach the rules, the PIN check or saved lists are never translated.
+- **Nothing over Settings (0.9.66).** `HIDE_OVERLAY_WINDOWS` lets Settings and the PIN screen hide other
+  apps' floating windows on Android 12 and later. Older versions have only `filterTouchesWhenObscured`,
+  which would lock out people who use a screen dimmer, so it isn't used.
 - **Pages inside pages (0.9.65).** A video embedded in an article spends its own site's minutes and
   follows its own site's hours. The guard's `embed.js` runs in every inner page and stays connected
   (`EmbeddedPages`) while the list has any schedule. It reports when something in it plays, and
@@ -451,9 +532,8 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   helpers loaded frames too, unlike what Admin says. In **Blocked on this page**, a refused frame
   asks for itself as a page (`Request.embeddedPageOf`: its path, without what follows "?" except
   where that names the item, such as YouTube's `v`), and a refused part still asks for its host
-  for this site or page only. YouTube's three companion paths stay allowed with any listed page,
-  not only YouTube's: they're a script and two icon folders, and a YouTube player embedded in a
-  listed page needs them with that page in the tab.
+  for this site or page only. The original YouTube verification and icon paths can also serve
+  an approved YouTube player embedded on another listed page.
 - **A refused redirect (0.9.52):** the engine, refused a redirect in `onLoadRequest`, shows the
   reply that redirected (usually empty) at the address before it, and reports that address in
   `onLocationChange`, which cleared the notice: a blank page. The tab keeps the last address it let
@@ -632,8 +712,8 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   now records when no load is under way, and `onTitleChange` updates the entry when the page
   renames itself afterwards. Every such address change was already checked against the list.
 - **Shorts controls.** The top-level YouTube script `shorts-controls.js` marks a playing
-  Short after 2½ seconds without interaction. Its stylesheet leaves the gesture layer and
-  captions in place. The current Gecko session can ask `BrowserScroll` to hide its bar on
+  Short after 2½ seconds without interaction. Its stylesheet leaves the gesture layer, title, creator
+  and captions in place. The current Gecko session can ask `BrowserScroll` to hide its bar on
   a Shorts address. The normal dynamic toolbar handles both positions. Pause, a tap or
   navigation restores the controls without entering Android video fullscreen.
 - **Returning to Shorts from a creator.** Mobile YouTube sometimes restores only one item from a

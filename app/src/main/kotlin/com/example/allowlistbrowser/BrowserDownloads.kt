@@ -42,8 +42,8 @@ internal class BrowserDownloads(
         }
         // A file from the page in front of the person: say why it won't save, rather than nothing happening.
         val refusal = when {
-            !store.webDownloadsEnabled() -> "Downloads are off."
-            !allowed(response.uri) -> "Files download only from sites and pages on the list."
+            !store.webDownloadsEnabled() -> tr("Downloads are off.")
+            !allowed(response.uri) -> tr("Files download only from sites and pages on the list.")
             else -> null
         }
         if (refusal != null) {
@@ -58,16 +58,16 @@ internal class BrowserDownloads(
         val size = header("Content-Length")?.toLongOrNull()
         if (size != null && size > DownloadFiles.MAX_FILE_BYTES) {
             refuse()
-            message("This download is larger than 25 MB.")
+            message(tr("This download is larger than 25 MB."))
             return
         }
         val request = DownloadAccess(response.uri)
         current = request
         var accepted = false
-        confirm = AlertDialog.Builder(activity).setTitle("Save download?")
+        confirm = AlertDialog.Builder(activity).setTitle(tr("Save download?"))
             .setMessage("$name\n${Allowlist.parseAddress(response.uri)?.host.orEmpty()}")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Save")) { _, _ ->
                 if (!store.webDownloadsEnabled() || !request.check(allowed)) return@setPositiveButton
                 accepted = true
                 response.setReadTimeoutMillis(20_000)
@@ -78,7 +78,7 @@ internal class BrowserDownloads(
                         val kept = temporary != null && !activity.isDestroyed && store.webDownloadsEnabled() &&
                             request.check(allowed) && files.finish(temporary)
                         if (!kept) temporary?.deleteRecursively()
-                        if (!activity.isDestroyed && !request.cancelled()) message(if (kept) "Saved to Downloads." else "Couldn’t save this download.")
+                        if (!activity.isDestroyed && !request.cancelled()) message(if (kept) tr("Saved to Downloads.") else tr("Couldn’t save this download."))
                     }
                 }
             }.create().also { dialog ->
@@ -152,9 +152,9 @@ internal class DownloadFiles(filesDir: File) {
                 val buffer = ByteArray(8_192)
                 var bytes = 0L
                 while (true) {
-                    if (cancelled()) throw java.io.InterruptedIOException("Cancelled")
+                    if (cancelled()) throw java.io.InterruptedIOException(tr("Cancelled"))
                     val n = stream.read(buffer)
-                    if (cancelled()) throw java.io.InterruptedIOException("Cancelled")
+                    if (cancelled()) throw java.io.InterruptedIOException(tr("Cancelled"))
                     if (n < 0) break
                     bytes += n
                     require(bytes <= minOf(MAX_FILE_BYTES, space))

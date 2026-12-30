@@ -12,9 +12,9 @@ internal data class BlockListActions(
     val canPause get() = opening != null || groups.isNotEmpty()
 
     val pauseDetail get() = when {
-        opening == null -> "Choose when a time group resumes"
-        groups.isEmpty() -> "This site, host or page"
-        else -> "This site, host, page or a time group"
+        opening == null -> tr("Choose when a time group resumes")
+        groups.isEmpty() -> tr("This site, host or page")
+        else -> tr("This site, host, page or a time group")
     }
 }
 
@@ -39,4 +39,4 @@ internal fun Settings.currentPageTarget(host: String?, url: String?): Request.Pa
 }
 
 internal fun ZonedDateTime.pauseAction(): String =
-    if (this == toLocalDate().atStartOfDay(zone)) "Pause until midnight" else "Pause until next opening"
+    if (this == toLocalDate().atStartOfDay(zone)) tr("Pause until midnight") else tr("Pause until next opening")

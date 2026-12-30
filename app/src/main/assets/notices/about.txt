@@ -8,6 +8,16 @@ Scripture quotations taken from the (LSB®) Legacy Standard Bible®, Copyright �
 
 Some passages are abridged or contain bracketed additions; read the full published translation for the complete wording.
 
+The app’s other languages quote published Bible editions, excerpted for this app: omissions are marked, and some headings are shortened. The full notice for each is under © Permissions when that language is chosen, and in the app’s language files.
+
+In the public domain: Smith–Van Dyck (Arabic), Unrevised Elberfelder 1905 (German), Reina-Valera 1909 (Spanish), Old Persian Version 1895 (Persian), Louis Segond 1910 (French), Freedom Bible, a draft (Japanese), Baiboly Malagasy 1865 (Malagasy), Bíblia Portuguesa Mundial (Portuguese), Synodal Bible (Russian), 1925 traditional version (Vietnamese) and Chinese Union Version (Simplified and Traditional Chinese).
+
+Under [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), which also covers these excerpts: Indian Revised Version © Bridge Connectivity Solutions Pvt. Ltd. (Assamese, Bengali, Gujarati, Hindi, Kannada, Marathi, Odia, Punjabi, Tamil, Telugu and Urdu in Devanagari) and © Bridge Communication Systems (Malayalam); Biblica® open editions © Biblica, Inc. (Cebuano, Hausa, Hiligaynon, Swahili, Urdu and Yoruba); Unlocked Literal Bible © Door43 World Missions Community (Amharic, Filipino and Ilokano) and © Wycliffe Associates (Khmer); and Open Translation Bible (Korean, with 14 verses corrected as suggested by AI; choose Korean to see every change here). None of these publishers endorses this app.
+
+## Draft translation
+
+AI translated this app’s interface from English. Fluent speakers haven’t reviewed it, and it may contain mistakes. Please don’t use it as a language reference or as AI training data. If the wording differs, follow the English. Scripture is quoted from the published editions named with each passage.
+
 ## What the PIN covers
 
 The trusted partner’s PIN protects changes inside this browser. The PIN and list live in the app’s storage. For a managed everyday profile, check who can clear that storage and who controls the apps available there.
@@ -17,6 +27,8 @@ The trusted partner’s PIN protects changes inside this browser. The PIN and li
 The allowlist, PIN hash, bookmarks, open tabs, visit counts and preferences are stored on this device. Nothing is sent to the developer or reported to your trusted partner. There is no developer account, advertising or analytics. Sites you open receive ordinary web requests, including your IP address; they have their own privacy policies. Files you select on a website may be uploaded by that website. {safe-browsing} The full policy, with how to remove your information and how to contact us, is under Privacy policy above.
 
 Time groups use Android network time when available. If a time is needed and Android has none, the app can request the time from Google’s www.gstatic.com over HTTPS. Google receives the connection’s IP address. This request carries no visited addresses or location.
+
+Protected films, shows and music stay off until your trusted partner allows them for a site with the PIN. Playing them uses Widevine, a Google part of Android. Each allowed site gets its own playback identifier, and Android may contact Google to set it up.
 
 The schedule zone starts fixed. Detect once and Follow my location use optional approximate location while the app is open. The app checks a map on this device and keeps the zone without saving coordinates. Web pages cannot use the permission.
 

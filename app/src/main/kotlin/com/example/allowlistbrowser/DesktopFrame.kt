@@ -8,10 +8,12 @@ import kotlin.math.hypot
 import kotlin.math.roundToInt
 import org.mozilla.geckoview.GeckoView
 
-internal enum class DesktopRotation(val label: String, val orientation: Int) {
+internal enum class DesktopRotation(private val originalLabel: String, val orientation: Int) {
     PHONE("Follow phone", ActivityInfo.SCREEN_ORIENTATION_UNSPECIFIED),
     WIDE("Landscape", ActivityInfo.SCREEN_ORIENTATION_LANDSCAPE),
-    UPRIGHT("Portrait", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT),
+    UPRIGHT("Portrait", ActivityInfo.SCREEN_ORIENTATION_PORTRAIT);
+
+    val label get() = tr(originalLabel)
 }
 
 /** Position of a complete desktop display inside the available screen, in physical pixels.

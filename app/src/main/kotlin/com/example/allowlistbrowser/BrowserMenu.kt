@@ -134,8 +134,8 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
 
     fun desktopSite(desktop: Boolean, changed: (Boolean) -> Unit) {
         add(Switch(c).apply {
-            text = "Desktop site"
-            contentDescription = "Desktop site for this tab"
+            text = tr("Desktop site")
+            contentDescription = tr("Desktop site for this tab")
             isChecked = desktop
             textSize = 16f
             setTextColor(Ui.INK)
@@ -159,13 +159,13 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
             minHeight = dp(48)
             textSize = 16f
         })
-        option("Rotation · " + rotation.label, turn)
-        option(if (fitted) "Exit game view" else "Fit 16:9 game", toggle)
-        if (fitted) option("Reset zoom", reset)
+        option(tr("Rotation · ") + rotation.label, turn)
+        option(if (fitted) tr("Exit game view") else tr("Fit 16:9 game"), toggle)
+        if (fitted) option(tr("Reset zoom"), reset)
     }
 
     fun findAcrossTabs(action: () -> Unit): View =
-        plain("Find across tabs", action).apply {
+        plain(tr("Find across tabs"), action).apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
             Ui.leadingIcon(c, this, R.drawable.ic_find, Ui.INK)
         }
@@ -188,7 +188,7 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK,
-                        "Reader options for new tabs"))
+                        tr("Reader options for new tabs")))
                 }
             }
         }
@@ -249,16 +249,16 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
         // With no extra tools, the same small target goes straight to Edit menu.
         val direct = extra.isEmpty() && more.childCount == 0
         if (!direct) {
-            val tools = extra + tile("Edit menu", R.drawable.ic_edit_menu, action = edit)
+            val tools = extra + tile(tr("Edit menu"), R.drawable.ic_edit_menu, action = edit)
             add(grid(tools, pageTools = true, maxColumns = 3, compact = true), into = more)
         }
         val icon = if (direct) R.drawable.ic_edit_menu else if (bottom) R.drawable.ic_expand_less else R.drawable.ic_expand_more
-        val toggle = Ui.iconButton(c, icon, if (direct) "Edit menu" else "More tools") {
+        val toggle = Ui.iconButton(c, icon, if (direct) tr("Edit menu") else tr("More tools")) {
             if (direct) { window.dismiss(); edit() } else toggleMore(it as ImageButton)
         }.apply {
             background = Ui.rowPress(c)
             setColorFilter(Ui.GREY)
-            if (direct) tooltipText = "Edit menu"
+            if (direct) tooltipText = tr("Edit menu")
         }
         handle = FrameLayout(c).apply {
             addView(View(c).apply { setBackgroundColor(Ui.LINE) },
@@ -285,7 +285,7 @@ internal class BrowserMenu(private val c: Context, availableWidth: Int, private 
     private fun toggleMore(toggle: ImageButton) {
         motion?.cancel()
         expanded = !expanded
-        toggle.contentDescription = if (expanded) "Collapse tools" else "More tools"
+        toggle.contentDescription = if (expanded) tr("Collapse tools") else tr("More tools")
         val fullHeight = reveal.getChildAt(0).layoutParams.height
         fun draw(fraction: Float) {
             progress = fraction

@@ -75,8 +75,8 @@ class MediaService : Service() {
             }
             return listOfNotNull(
                 buttons.back?.let { action(it.icon, it.label, it.action) },
-                if (playing) action(android.R.drawable.ic_media_pause, "Pause", PAUSE)
-                else action(android.R.drawable.ic_media_play, "Play", PLAY),
+                if (playing) action(android.R.drawable.ic_media_pause, tr("Pause"), PAUSE)
+                else action(android.R.drawable.ic_media_play, tr("Play"), PLAY),
                 buttons.forward?.let { action(it.icon, it.label, it.action) },
             )
         }
@@ -169,7 +169,7 @@ class MediaService : Service() {
         audio = getSystemService(AudioManager::class.java)
         if (Build.VERSION.SDK_INT >= 26) {
             getSystemService(NotificationManager::class.java).createNotificationChannel(
-                NotificationChannel(CHANNEL, "Music playing", NotificationManager.IMPORTANCE_LOW).apply {
+                NotificationChannel(CHANNEL, tr("Music playing"), NotificationManager.IMPORTANCE_LOW).apply {
                     description = "Controls for music a page is playing"
                     setShowBadge(false)
                 })
@@ -261,7 +261,7 @@ class MediaService : Service() {
     private fun refresh() {
         // A temporary tab's music: the lock screen and the pull-down say only that, as browsers do
         // for private tabs, since anyone holding the phone can see them.
-        val name = if (private) "Temporary tab" else title.ifBlank { site.ifBlank { "Music" } }
+        val name = if (private) tr("Temporary") else title.ifBlank { site.ifBlank { tr("Music") } }
         val by = if (private) "" else listOf(artist, site).filter { it.isNotBlank() }.distinct().joinToString(" · ")
         session.setMetadata(MediaMetadata.Builder()
             .putString(MediaMetadata.METADATA_KEY_TITLE, name)

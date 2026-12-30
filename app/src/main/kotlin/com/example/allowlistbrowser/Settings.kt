@@ -1,6 +1,7 @@
 package com.example.allowlistbrowser
 
 import java.time.Instant
+import java.time.LocalDate
 
 /**
  * Everything the PIN protects: the list and the switches. Plain Kotlin, unit-tested.
@@ -17,6 +18,7 @@ import java.time.Instant
  *     with https://x.bandcamp.com/album/y *.bcbits.com    (a host for that page's parts only)
  *     captcha turnstile hcaptcha
  *     load-pictures true
+ *     protected-video *.example.org	2026-12-29    (may play protected films and music, and since when)
  *
  * Reading is strict: a file that can't be read in full gives null, and the app then
  * falls back to the starter list rather than to anything looser.
@@ -63,7 +65,14 @@ data class Settings(
     /** One-time blocks are independent of weekly blocks, including ones for the same address. */
     val blockUntil: Map<Pages.Page, Instant> = emptyMap(),
     val siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
+    /** Sites that may play protected video and music, and the day the PIN allowed it. Opens no address. */
+    val protectedVideo: Map<Allowlist.Entry, LocalDate> = emptyMap(),
+    /** Local grants stay separate from permanent entries, their hours, and backups. */
+    val allowUntil: Map<Request, Instant> = emptyMap(),
+    /** Null preserves the original player permissions until Admin reviews them. */
+    val youtubeFiles: Set<YouTubeFile>? = null,
 ) {
+    internal val activeYouTubeFiles get() = youtubeFiles ?: YouTubeFile.original
     fun sitesList() = Allowlist(sites)
     fun alsoAllowList() = Allowlist(alsoAllow)
     fun pagesList() = Pages(pages)
@@ -80,10 +89,16 @@ data class Settings(
             scoped = liveExtras().map { (owner, hosts) -> ownerTest(owner) to Allowlist(hosts) }, captcha = captcha,
             blockedSites = Allowlist(permanentBlockedSites()), blockedPages = Pages(permanentBlockedPages()),
             timed = timedAllows(), now = now, timedBlocks = timedEntries(blockHours, Pages.Page::readBlock),
-            blockUntil = blockUntil, siteBlockUntil = siteBlockUntil,
+            blockUntil = blockUntil, siteBlockUntil = siteBlockUntil, allowUntil = allowUntil,
             generalAccess = group(generalAccessGroup), pause = pause, limits = limits,
-            youtubeFocus = youtubeFocus,
+            youtubeFocus = youtubeFocus, youtubeFiles = activeYouTubeFiles,
+            protectedVideo = Allowlist(protectedVideo.keys.toList()),
         )
+
+    fun allowingProtectedVideo(site: Allowlist.Entry, day: LocalDate) =
+        if (site in protectedVideo) this else copy(protectedVideo = protectedVideo + (site to day))
+
+    fun withoutProtectedVideo(site: Allowlist.Entry) = copy(protectedVideo = protectedVideo - site)
 
     fun group(name: String?) = timeGroups.firstOrNull { it.name == name }
     internal fun timedAllows() = timedEntries(hours)
@@ -103,7 +118,7 @@ data class Settings(
     fun needsFreshDecisions() = hasSchedules() || blockedPages.isNotEmpty()
 
     fun hasSchedules() = hours.isNotEmpty() || blockHours.isNotEmpty() || generalAccessGroup != null ||
-        blockUntil.isNotEmpty() || siteBlockUntil.isNotEmpty()
+        blockUntil.isNotEmpty() || siteBlockUntil.isNotEmpty() || allowUntil.isNotEmpty()
 
     internal fun temporaryBlocks() = buildMap<Request, Instant> {
         for ((site, until) in siteBlockUntil) put(Request.Site(site), until)
@@ -116,7 +131,7 @@ data class Settings(
         return when (r) {
             is Request.Site -> copy(siteBlockUntil = siteBlockUntil + (r.entry to until))
             is Request.Page -> {
-                require(r.page in pages || Pages.Page.currentForBlock(r.page.url) == r.page)
+                require(r.page in pages || r in allowUntil || Pages.Page.currentForBlock(r.page.url) == r.page)
                 copy(blockUntil = blockUntil + (r.page to until))
             }
             is Request.Extra -> this
@@ -131,9 +146,10 @@ data class Settings(
 
     fun withoutExpiredBlocks(at: Instant? = ScheduleTime.read()): Settings {
         if (at == null) return this
-        if (blockUntil.values.none { it <= at } && siteBlockUntil.values.none { it <= at } &&
+        if (allowUntil.values.none { it <= at } && blockUntil.values.none { it <= at } && siteBlockUntil.values.none { it <= at } &&
             timeGroups.none { it.pause?.activeAt(at) == false }) return this
         return copy(
+            allowUntil = allowUntil.filterValues { it > at },
             blockUntil = blockUntil.filterValues { it > at },
             siteBlockUntil = siteBlockUntil.filterValues { it > at },
             timeGroups = timeGroups.map {
@@ -198,6 +214,8 @@ data class Settings(
         // A weekly window can narrow a wider grant even when daily minutes are off.
         if (group.activeLimit == null && group.windows.isEmpty()) return true
         if (generalAccessGroup != null) return false
+        // Removing the hours must not expose a second, temporary route to the same page.
+        if (allowUntil.isNotEmpty() && temporaryAddresses().overlapsAllowlist(r)) return false
         return when (r) {
             is Request.Site -> {
                 val scope = Allowlist(listOf(r.entry))
@@ -223,7 +241,10 @@ data class Settings(
             is Request.Page -> copy(blockedPages = (blockedPages + r.page).distinct(), blockUntil = blockUntil - r.page)
             is Request.Extra -> return this
         }.assigningBlock(r, null)
-        return if (move) added.withoutAllow(r) else added
+        // A stronger block retires grants it fully covers. A narrow block
+        // still leaves the rest of a wider approved site usable.
+        val kept = added.copy(allowUntil = allowUntil.filterKeys { !added.explicitlyBlocks(it) })
+        return if (move) kept.withoutAllow(r) else kept
     }
 
     fun withoutBlock(r: Request): Settings = when (r) {
@@ -273,13 +294,13 @@ data class Settings(
         pause: GeneralAccessPause, at: java.time.ZonedDateTime? = ScheduleTime.now(), limits: DailyLimits? = null,
     ): String =
         when {
-            generalAccessGroup == null -> "Allowlist only"
-            at == null -> "Allowlist only · waiting for network time"
+            generalAccessGroup == null -> tr("Allowlist only")
+            at == null -> tr("Allowlist only · waiting for network time")
             pause.activeAt(at.toInstant()) || group(generalAccessGroup)?.pausedAt(at) == true ->
-                "Allowlist only · general access paused"
-            limits?.generalReached(at.toLocalDate()) == true -> "Allowlist only · daily limit reached"
-            group(generalAccessGroup)?.isOpen(at.toLocalDateTime()) == true -> "General access · $generalAccessGroup"
-            else -> "Allowlist only · outside scheduled hours"
+                tr("Allowlist only · general access paused")
+            limits?.generalReached(at.toLocalDate()) == true -> tr("Allowlist only · daily limit reached")
+            group(generalAccessGroup)?.isOpen(at.toLocalDateTime()) == true -> tr("General access · {0}", generalAccessGroup)
+            else -> tr("Allowlist only · outside scheduled hours")
         }
 
     private fun Allowlist.Entry.covers(target: Allowlist.Entry) =
@@ -310,11 +331,19 @@ data class Settings(
      * find the right schedule, but never copy arbitrary query data or fragments. */
     internal fun pageForBlocking(url: String): String? {
         val target = Pages.Page.currentForBlock(url) ?: return null
-        val item = pages.firstOrNull { it.query.isNotEmpty() && Pages(listOf(it)).allows(url) }
+        val item = (pages + allowUntil.keys.filterIsInstance<Request.Page>().map { it.page }).firstOrNull { it.query.isNotEmpty() && Pages(listOf(it)).allows(url) }
         return (item ?: target).url.takeIf { it.length <= 8192 }
     }
 
-    internal fun overlapsAllowlist(target: Request): Boolean = when (target) {
+    private fun temporaryAddresses() = Settings(
+        sites = allowUntil.keys.filterIsInstance<Request.Site>().map { it.entry },
+        pages = allowUntil.keys.filterIsInstance<Request.Page>().map { it.page }, home = "",
+    )
+
+    internal fun overlapsAllowlist(target: Request): Boolean =
+        overlapsSaved(target) || allowUntil.isNotEmpty() && temporaryAddresses().overlapsSaved(target)
+
+    private fun overlapsSaved(target: Request): Boolean = when (target) {
         is Request.Site -> {
             val scope = Allowlist(listOf(target.entry))
             sitesList().allowsHost(target.name) || sites.any { scope.allowsHost(it.host) } ||
@@ -349,8 +378,7 @@ data class Settings(
 
     /** Every host the engine may connect to: the sites, "also allow", the single pages, their companions and extras, and the CAPTCHA checks. */
     fun allHosts(): List<Allowlist.Entry> = (sites + alsoAllow + pages.map { Allowlist.Entry(it.host) } +
-        pagesList().companions() + Pages.companionsOfSites(sites) +
-        (pagesList().companionPages() + Pages.companionPagesOfSites(sites)).map { Allowlist.Entry(it.host) } +
+        SiteResources(sitesList(), pagesList(), activeYouTubeFiles).hosts +
         liveExtras().values.flatten() + captcha.flatMap { it.hosts }).distinct()
 
     /** The owners extras can belong to: each site as written, and each page's address. */
@@ -375,26 +403,28 @@ data class Settings(
     /** What's wrong with these settings, in words, or null if they can be saved. An empty list is fine: nothing opens. */
     fun problem(): String? {
         timeGroups.firstNotNullOfOrNull { it.problem() }?.let { return it }
-        if (timeGroups.map { it.name.lowercase() }.distinct().size != timeGroups.size) return "Time group names must be different."
+        if (timeGroups.map { it.name.lowercase() }.distinct().size != timeGroups.size) return tr("Time group names must be different.")
         val names = timeGroups.map { it.name }.toSet()
         val allowed = owners().toHashSet()
         val blocked = blockedEntries().mapTo(HashSet()) { it.listKey }
-        if (hours.values.any { it !in names } || !allowed.containsAll(hours.keys)) return "A time group assignment has no matching site, page or group."
+        if (hours.values.any { it !in names } || !allowed.containsAll(hours.keys)) return tr("A time group assignment has no matching site, page or group.")
         val limitIds = timeGroups.mapNotNull { it.limit?.id }
-        if (limitIds.distinct().size != limitIds.size) return "Duplicate daily time limit."
+        if (limitIds.distinct().size != limitIds.size) return tr("Duplicate daily time limit.")
         if (timeGroups.any { it.windows.isEmpty() && (generalAccessGroup == it.name || it.name in blockHours.values) }) {
-            return "General access and timed blocks need at least one time window."
+            return tr("General access and timed blocks need at least one time window.")
         }
-        if (generalAccessGroup != null && generalAccessGroup !in names) return "Choose a time group for general access."
+        if (generalAccessGroup != null && generalAccessGroup !in names) return tr("Choose a time group for general access.")
         if (blockHours.values.any { it !in names } || !blocked.containsAll(blockHours.keys)) {
-            return "A timed block has no matching address or time group."
+            return tr("A timed block has no matching address or time group.")
         }
         if (!allowed.containsAll(recentAllowed) || !blocked.containsAll(recentBlocked)) {
-            return "A list order contains an address that isn't on the list."
+            return tr("A list order contains an address that isn't on the list.")
         }
+        if (allowUntil.any { (target, end) -> target is Request.Extra || end.toEpochMilli() <= 0 ||
+                Request.decode(target.encode()).singleOrNull() != target }) return tr("Invalid temporary permission.")
         if (home.isEmpty()) return null
-        val a = Allowlist.parseAddress(home) ?: return "The home page isn't a web address."
-        if (!allowsHome(a.url)) return "The home page must be on one of the listed sites or pages."
+        val a = Allowlist.parseAddress(home) ?: return tr("The home page isn't a web address.")
+        if (!allowsHome(a.url)) return tr("The home page must be on one of the listed sites or pages.")
         return null
     }
 
@@ -405,6 +435,7 @@ data class Settings(
         val allowed = owners().toHashSet()
         val blocked = blockedEntries().mapTo(HashSet()) { it.listKey }
         return copy(
+            allowUntil = allowUntil.filterKeys { !covers(it) && !explicitlyBlocks(it) },
             home = home.takeIf { it.isEmpty() || allowsHome(it) }.orEmpty(),
             hours = hours.filterKeys { it in allowed },
             extras = liveExtras(),
@@ -419,6 +450,8 @@ data class Settings(
         is Request.Site -> if (r.entry in sites) this else copy(sites = sites + r.entry)
         is Request.Page -> if (r.page in pages) this else copy(pages = pages + r.page)
         is Request.Extra -> withExtra(r.owner, r.entry)
+    }.let { updated ->
+        if (allowUntil.isEmpty()) updated else updated.copy(allowUntil = allowUntil.filterKeys { !updated.covers(it) })
     }
 
     /** Whether [r] would add nothing: already allowed. */
@@ -442,9 +475,14 @@ data class Settings(
         append("load-pictures ").append(loadPictures).append('\n')
         // Save both choices. Older files omitted the setting when it was off.
         append("youtube-focus ").append(youtubeFocus).append('\n')
+        youtubeFiles?.let { selected ->
+            val keys = YouTubeFile.entries.filter { it in selected }.joinToString(" ") { it.key }
+            append("youtube-files ").append(keys.ifEmpty { "none" }).append('\n')
+        }
         append("user-may-block ").append(userMayBlock).append('\n')
         for (e in blockedSites) append("block-site ").append(show(e)).append('\n')
         for (p in blockedPages) append("block-page ").append(p.url).append('\n')
+        for ((r, end) in allowUntil) append("allow-until ").append(end.toEpochMilli()).append('\t').append(r.encode()).append('\n')
         for ((page, end) in blockUntil) {
             // An explicit allowlist item can carry a selector that a current-page shortcut strips.
             // Preserve the exact rule even if its allowlist entry is later removed.
@@ -470,6 +508,7 @@ data class Settings(
         for ((owner, name) in hours) append("during ").append(owner).append('\t').append(name).append('\n')
         generalAccessGroup?.let { append("general-access ").append(it).append('\n') }
         for ((owner, name) in blockHours) append("block-during ").append(owner).append('\t').append(name).append('\n')
+        for ((site, day) in protectedVideo) append("protected-video ").append(ProtectedVideo.encode(site, day)).append('\n')
         for (key in recentAllowed) append("recent-allow ").append(key).append('\n')
         for (key in recentBlocked) append("recent-block ").append(key).append('\n')
     }
@@ -503,18 +542,21 @@ data class Settings(
             val captcha = mutableSetOf<Captcha>()
             var loadPictures = true                  // files from before 0.8 don't have it
             var youtubeFocus = YouTubeFocus.DEFAULT
+            var youtubeFiles: Set<YouTubeFile>? = null
             val windows = linkedMapOf<String, MutableList<TimeWindow>>()
             val hours = linkedMapOf<String, String>()
             val limits = linkedMapOf<String, DailyLimit>()
             val legacyLimits = linkedMapOf<String, DailyLimit>()
             val blockedSites = mutableListOf<Allowlist.Entry>()
             val blockedPages = mutableListOf<Pages.Page>()
+            val allowUntil = linkedMapOf<Request, Instant>()
             val blockUntil = linkedMapOf<Pages.Page, Instant>()
             val siteBlockUntil = linkedMapOf<Allowlist.Entry, Instant>()
             val pauses = linkedMapOf<String, GroupPause>()
             var userMayBlock = true
             var generalAccessGroup: String? = null
             val blockHours = linkedMapOf<String, String>()
+            val protectedVideo = linkedMapOf<Allowlist.Entry, LocalDate>()
             val recentAllowed = linkedSetOf<String>()
             val recentBlocked = linkedSetOf<String>()
             for (raw in text.lines()) {
@@ -538,9 +580,19 @@ data class Settings(
                     "captcha" -> for (k in value.split(' ').filter { it.isNotEmpty() }) captcha += Captcha.of(k) ?: return null
                     "load-pictures" -> loadPictures = value.toBooleanStrictOrNull() ?: return null
                     "youtube-focus" -> youtubeFocus = value.toBooleanStrictOrNull() ?: return null
+                    "youtube-files" -> {
+                        if (youtubeFiles != null) return null
+                        youtubeFiles = YouTubeFile.decode(value) ?: return null
+                    }
                     "user-may-block" -> userMayBlock = value.toBooleanStrictOrNull() ?: return null
                     "block-site" -> blockedSites += Allowlist.Entry.parse(value) ?: return null
                     "block-page" -> blockedPages += Pages.Page.readBlock(value) ?: return null
+                    "allow-until" -> {
+                        val millis = value.substringBefore('\t').toLongOrNull()?.takeIf { it > 0 } ?: return null
+                        val encoded = value.substringAfter('\t', "")
+                        val r = Request.decode(encoded).singleOrNull()?.takeIf { it !is Request.Extra && it.encode() == encoded } ?: return null
+                        if (allowUntil.put(r, Instant.ofEpochMilli(millis)) != null) return null
+                    }
                     "block-until", "block-item-until", "block-site-until" -> {
                         val millis = value.substringBefore('\t').toLongOrNull()?.takeIf { it > 0 } ?: return null
                         val end = Instant.ofEpochMilli(millis)
@@ -595,6 +647,10 @@ data class Settings(
                         val fields = value.split('\t')
                         if (fields.size != 2 || blockHours.put(fields[0], fields[1]) != null) return null
                     }
+                    "protected-video" -> {
+                        val (site, day) = ProtectedVideo.decodeLine(value) ?: return null
+                        if (protectedVideo.put(site, day) != null) return null
+                    }
                     "recent-allow" -> if (!recentAllowed.add(value)) return null
                     "recent-block" -> if (!recentBlocked.add(value)) return null
                     else -> return null
@@ -626,9 +682,9 @@ data class Settings(
                 timeGroups = windows.map { (name, times) -> TimeGroup(name, times, limits[name], pauses[name]) }, hours = hours,
                 blockedSites = blockedSites.distinct(), blockedPages = blockedPages.distinct(), userMayBlock = userMayBlock,
                 generalAccessGroup = generalAccessGroup, blockHours = blockHours,
-                blockUntil = blockUntil, siteBlockUntil = siteBlockUntil,
+                blockUntil = blockUntil, siteBlockUntil = siteBlockUntil, allowUntil = allowUntil,
                 recentAllowed = recentAllowed.toList(), recentBlocked = recentBlocked.toList(),
-                youtubeFocus = youtubeFocus,
+                youtubeFocus = youtubeFocus, youtubeFiles = youtubeFiles, protectedVideo = protectedVideo,
             )
             if (extras.keys.any { it !in s.owners() }) return null        // a host for a site that isn't listed
             return if (s.problem() == null) s else null

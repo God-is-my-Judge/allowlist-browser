@@ -15,6 +15,8 @@ import java.time.format.DateTimeFormatter
 /** The review uses the Settings page's own scroll view and Back bar. */
 internal class ReviewPage(
     context: Context, report: AdminReview.Report, overlaps: List<AdminReview.Conflict>,
+    /** What single sites are allowed to do now, for after the PIN. Null while locked. */
+    protectedVideo: Map<Allowlist.Entry, LocalDate>? = null, remove: (Allowlist.Entry) -> Unit = {},
 ) : LinearLayout(context) {
     private val locale = resources.configuration.locales[0]
     private val date = DateTimeFormatter.ofPattern("MMM d, yyyy", locale)
@@ -23,44 +25,59 @@ internal class ReviewPage(
     init {
         orientation = VERTICAL
         val period = if (report.start == report.end) report.start.format(day)
-            else "${report.start.format(date)} – ${report.end.format(date)} · ${report.days} days"
+            else tr("{0} – {1} · {2} days", report.start.format(date), report.end.format(date), report.days)
         addView(label(period, 14f, Ui.GREY))
         if (overlaps.isNotEmpty()) {
-            heading("On both lists now")
-            addView(label("A block always wins, even on the allowlist. When it ends, the saved access rules apply again.", 15f))
+            heading(tr("On both lists now"))
+            addView(label(tr("A block always wins, even on the allowlist. When it ends, the saved access rules apply again."), 15f))
             val rules = panel()
             for (conflict in overlaps) {
                 val target = conflict.target
                 val name = if (target is Request.Page) target.page.url.removePrefix("https://") else target.name
                 val scope = when (target) {
-                    is Request.Site -> if (target.entry.subdomains) "Includes subdomains" else "Exact host"
-                    else -> "Page"
+                    is Request.Site -> if (target.entry.subdomains) tr("Includes subdomains") else tr("Exact host")
+                    else -> tr("Page")
                 }
                 val status = when {
-                    conflict.until != null -> "Paused until " + Ui.openingTime(context,
+                    conflict.until != null -> tr("Paused until ") + Ui.openingTime(context,
                         conflict.until.atZone(ScheduleTime.zone).toLocalDateTime())
-                    conflict.during != null -> "Blocked during ${conflict.during}"
-                    else -> "Blocked until removed"
+                    conflict.during != null -> tr("Blocked during {0}", conflict.during)
+                    else -> tr("Blocked until removed")
                 }
                 rules.item(name, "$scope · $status")
             }
         }
-        heading("Time by group")
-        if (report.groups.isEmpty()) addView(label("No time groups.", 15f, Ui.GREY))
-        else {
-            val table = panel()
-            val narrow = resources.configuration.run { screenWidthDp / fontScale < 340f }
-            if (!narrow) table.timeRow("Time group", "Daily avg.", "Highest day", header = true)
-            for (group in report.groups) {
-                if (narrow) table.item(group.name, "Daily average   ${group.average}\nHighest day   ${group.highest}")
-                else table.timeRow(group.name, group.average, group.highest)
+        if (protectedVideo != null) {
+            heading(tr("Site permissions now"))
+            if (protectedVideo.isNotEmpty()) {
+                val sites = panel()
+                for ((site, since) in protectedVideo) sites.item(site.host,
+                    tr("Protected video and music · since {0}", since.format(date)),
+                    Ui.button(context, tr("Remove")) { remove(site) }.apply {
+                        contentDescription = tr("Stop protected video on {0}", site.host)
+                    })
             }
-            addView(label("Averages include partial days and days with no use.", 14f, Ui.GREY).apply {
+            addView(label((if (protectedVideo.isEmpty()) tr("No site has a special permission. ") else "") +
+                tr("Sites can never use the camera, microphone, location or notifications."), 14f, Ui.GREY).apply {
                 setPadding(0, dp(7), 0, 0)
             })
         }
-        heading("Changes")
-        if (report.changes.isEmpty()) addView(label("No changes during this period.", 15f, Ui.GREY))
+        heading(tr("Time by group"))
+        if (report.groups.isEmpty()) addView(label(tr("No time groups."), 15f, Ui.GREY))
+        else {
+            val table = panel()
+            val narrow = resources.configuration.run { screenWidthDp / fontScale < 340f }
+            if (!narrow) table.timeRow(tr("Time group"), tr("Daily avg."), tr("Highest day"), header = true)
+            for (group in report.groups) {
+                if (narrow) table.item(group.name, tr("Daily average   {0}\nHighest day   {1}", group.average, group.highest))
+                else table.timeRow(group.name, group.average, group.highest)
+            }
+            addView(label(tr("Averages include partial days and days with no use."), 14f, Ui.GREY).apply {
+                setPadding(0, dp(7), 0, 0)
+            })
+        }
+        heading(tr("Changes"))
+        if (report.changes.isEmpty()) addView(label(tr("No changes during this period."), 15f, Ui.GREY))
         var lastDate = ""
         var rows: LinearLayout? = null
         for (line in report.changes) {
@@ -76,7 +93,7 @@ internal class ReviewPage(
             val action = if (whenChanged == null) line else line.substringAfter(" · ")
             rows.item(action.substringBefore(" · "), action.substringAfter(" · ", ""))
         }
-        addView(label("Up to 200 changes to access rules. No browsing history or blocked attempts.", 14f, Ui.GREY).apply {
+        addView(label(tr("Up to 200 changes to access rules. No browsing history or blocked attempts."), 14f, Ui.GREY).apply {
             setPadding(0, dp(10), 0, dp(12))
         })
     }
@@ -114,13 +131,24 @@ internal class ReviewPage(
         if (detail.isNotEmpty()) addView(label(detail, 15f).apply { setPadding(0, 0, 0, dp(10)) })
     }
 
+    private fun LinearLayout.item(name: String, detail: String, action: View) {
+        divider()
+        addView(LinearLayout(context).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            val words = LinearLayout(context).apply { orientation = VERTICAL }
+            words.item(name, detail)
+            addView(words, LayoutParams(0, WRAP_CONTENT, 1f))
+            addView(action, LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(10) })
+        })
+    }
+
     private fun LinearLayout.timeRow(name: String, average: String, highest: String, header: Boolean = false) {
         divider()
         addView(LinearLayout(context).apply {
             gravity = Gravity.CENTER_VERTICAL
             setPadding(0, dp(11), 0, dp(11))
             if (!header) {
-                contentDescription = "$name. Daily average $average. Highest day $highest."
+                contentDescription = tr("{0}. Daily average {1}. Highest day {2}.", name, average, highest)
                 if (Build.VERSION.SDK_INT >= 28) isScreenReaderFocusable = true
             }
             for ((index, value) in listOf(name, average, highest).withIndex()) {

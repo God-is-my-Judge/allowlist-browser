@@ -39,7 +39,7 @@ internal const val NEW_TAB_READER = "new-tab-reader"
 
 /** One preference, reachable from Browser settings and a long press on Reader in the menu. */
 internal fun newTabReaderSwitch(activity: Activity) = Switch(activity).apply {
-    text = "Open all new tabs in Reader view"
+    text = tr("Open all new tabs in Reader view")
     isChecked = Ui.prefs(activity).getBoolean(NEW_TAB_READER, false)
     textSize = 16f
     setTextColor(Ui.INK)
@@ -53,13 +53,13 @@ internal fun readerOptions(activity: Activity) {
         setPadding(Ui.dp(activity, 22), Ui.dp(activity, 8), Ui.dp(activity, 22), 0)
         addView(newTabReaderSwitch(activity))
         addView(TextView(activity).apply {
-            text = "Reader opens when the first page in a new tab has reading text. Close Reader to use the original page."
+            text = tr("Reader opens when the first page in a new tab has reading text. Close Reader to use the original page.")
             textSize = 14f
             setTextColor(Ui.GREY)
         })
     }
-    AlertDialog.Builder(activity).setTitle("Reader view").setView(ScrollView(activity).apply { addView(body) })
-        .setPositiveButton("Done", null).show()
+    AlertDialog.Builder(activity).setTitle(tr("Reader view")).setView(ScrollView(activity).apply { addView(body) })
+        .setPositiveButton(tr("Done"), null).show()
 }
 
 /**
@@ -123,7 +123,7 @@ internal class ReaderView(
             setPadding(dp(18), dp(16), dp(18), dp(8))
         }
         val scroll = ScrollView(activity).apply { addView(text) }
-        val speak = Ui.button(activity, "Read aloud") {}.apply { isEnabled = false }
+        val speak = Ui.button(activity, tr("Read aloud")) {}.apply { isEnabled = false }
         val speech = ReaderSpeechBar(activity, text, scroll, speak, ::openSpeechSettings)
 
         /** Show [p] at the current size, keeping [keepOffset] (a place in the text) at the top. */
@@ -138,8 +138,8 @@ internal class ReaderView(
             }
         }
 
-        val smaller = Ui.button(activity, "A−") {}.apply { contentDescription = "Smaller text" }
-        val larger = Ui.button(activity, "A+") {}.apply { contentDescription = "Larger text" }
+        val smaller = Ui.button(activity, "A−") {}.apply { contentDescription = tr("Smaller text") }
+        val larger = Ui.button(activity, "A+") {}.apply { contentDescription = tr("Larger text") }
         fun setSize(sp: Int) {
             // The first line showing stays at the top.
             val showing = text.layout?.let { it.getOffsetForHorizontal(it.getLineForVertical(maxOf(0, scroll.scrollY - text.paddingTop)), 0f) }
@@ -154,7 +154,7 @@ internal class ReaderView(
         smaller.setOnClickListener { setSize(ReaderText.step(size, -1)) }
         larger.setOnClickListener { setSize(ReaderText.step(size, +1)) }
         setSize(size)
-        val close = Ui.button(activity, "Close") { dismiss() }
+        val close = Ui.button(activity, tr("Close")) { dismiss() }
         // Size at the start, Close at the far end: apart, so a size tap can't close the reader.
         val bar = LinearLayout(activity).apply {
             gravity = Gravity.CENTER_VERTICAL
@@ -318,7 +318,7 @@ internal class ReaderView(
                 // Some system panels are private to the phone's Settings app.
             }
         }
-        Toast.makeText(activity, "Open Text-to-speech output in your phone’s settings.", Toast.LENGTH_LONG).show()
+        Toast.makeText(activity, tr("Open Text-to-speech output in your phone’s settings."), Toast.LENGTH_LONG).show()
     }
 
     /** The voice engine has already been released for this trip. Keep the paused place in memory. */
@@ -339,8 +339,8 @@ internal class ReaderView(
     }
 
     private companion object {
-        private const val PREPARING = "Preparing reader view…"
-        private const val UNAVAILABLE = "Reader view is unavailable on this page."
+        private val PREPARING get() = tr("Preparing reader view…")
+        private val UNAVAILABLE get() = tr("Reader view is unavailable on this page.")
         private const val SIZE_PREF = "reader-text-sp"
     }
 }

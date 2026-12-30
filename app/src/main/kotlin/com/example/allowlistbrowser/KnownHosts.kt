@@ -136,7 +136,7 @@ object KnownHosts {
     /** What the host of [url] is; Google's reCAPTCHA lives under /recaptcha/ on a few Google hosts. */
     fun describeUrl(url: String): Info {
         val a = Allowlist.parseAddress(url, assumeHttps = false) ?: return describe(url)
-        if (Captcha.RECAPTCHA_PAGES.allows(url)) return Info("Google's robot check (reCAPTCHA)", Kind.CAPTCHA, Allowlist.Entry(a.host))
+        if (Captcha.RECAPTCHA_PAGES.allows(url)) return Info(tr("Google's robot check (reCAPTCHA)"), Kind.CAPTCHA, Allowlist.Entry(a.host))
         return describe(a.host)
     }
 
@@ -144,8 +144,8 @@ object KnownHosts {
     fun describe(host: String): Info {
         val h = host.lowercase().trimEnd('.')
         val row = ROWS.filter { h == it.suffix || h.endsWith("." + it.suffix) }.maxByOrNull { it.suffix.length }
-            ?: return Info("Not in the browser's list of known sites. Allow it only if the page needs it.", Kind.UNKNOWN, Allowlist.Entry(h))
+            ?: return Info(tr("Not in the browser's list of known sites. Allow it only if the page needs it."), Kind.UNKNOWN, Allowlist.Entry(h))
         val suggest = if (row.withSubdomains) Allowlist.Entry(row.suffix, true) else Allowlist.Entry(h)
-        return Info(row.label, row.kind, suggest)
+        return Info(tr(row.label), row.kind, suggest)
     }
 }

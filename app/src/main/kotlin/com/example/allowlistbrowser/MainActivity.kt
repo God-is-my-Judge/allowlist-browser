@@ -55,6 +55,7 @@ import android.view.textclassifier.TextClassifier
 import android.webkit.MimeTypeMap
 import android.widget.BaseAdapter
 import android.widget.Button
+import android.widget.CheckBox
 import android.widget.EditText
 import android.widget.FrameLayout
 import android.widget.LinearLayout
@@ -98,6 +99,10 @@ import org.mozilla.geckoview.WebRequestError
  * to reach a new host restarts the app, because the proxy script is fixed at start.
  */
 class MainActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(Languages.attach(base))
+    }
+
 
     /** One tab: its engine session and what the screen shows for it. */
     private fun desktopEnabled() = Ui.prefs(this).getBoolean(DESKTOP_ENABLED, true)
@@ -119,7 +124,8 @@ class MainActivity : Activity() {
         var requested: String? = null     // a load asked for here: its address, shown until the page's own arrives
         var restoreUrl: String? = null     // renderer lost while this page was hidden
         val recovery = TabRecovery()
-        var offerRetry = false            // the notice offers a manual retry after repeated renderer failures
+        var offerRetry = false            // manual retry after a renderer failure or an expired pause
+        var pauseNoticeUntil: java.time.Instant? = null
         var stoppedUrl: String? = null  // a first load stopped before a response. Retryable, never saved.
         val canReload get() = !start && blocked == null && (requested != null || url != null || stoppedUrl != null)
         val canStop get() = !start && blocked == null && loadProgress != null
@@ -156,13 +162,15 @@ class MainActivity : Activity() {
         var lastViewed: Long? = null
         var opener: Tab? = null
         var documentVersion = 0
+        var protectedRefused: Allowlist.Entry? = null  // this page wanted protected video, and its site may not play it
+        var protectedAllowed = false      // ...or it may, so taking the permission back reaches this page
 
         val label: String get() = when {
-            start -> if (url != null && !backedToStart) "Bookmarks" else "New tab"
-            blocked != null -> blockedUrl?.let(::shortly) ?: "Blocked page"
+            start -> if (url != null && !backedToStart) tr("Bookmarks") else tr("New tab")
+            blocked != null -> blockedUrl?.let(::shortly) ?: tr("Blocked page")
             requested != null || stoppedUrl != null -> shortly(requested ?: stoppedUrl.orEmpty())
             title.isNotBlank() -> title
-            else -> url?.let { Allowlist.parseAddress(it, assumeHttps = false)?.host } ?: "New tab"
+            else -> url?.let { Allowlist.parseAddress(it, assumeHttps = false)?.host } ?: tr("New tab")
         }
     }
 
@@ -216,6 +224,8 @@ class MainActivity : Activity() {
     private val pageOutput by lazy { PageOutput(this) }
     private lateinit var content: FrameLayout
     private var youtubeNotice: YouTubeFocusNotice? = null
+    private val protectedReminders by lazy { ProtectedVideoReminders(Ui.prefs(this)) }
+    private var protectedQuestion: Pair<Allowlist.Entry, AlertDialog>? = null
     private lateinit var tabSwitcher: LinearLayout
     private lateinit var tabTools: LinearLayout          // Duplicate tab (current tab) and Copy URLs
     private lateinit var cancelTop: TextView             // a tab preview's Cancel bars
@@ -264,7 +274,12 @@ class MainActivity : Activity() {
     private val timer = Handler(Looper.getMainLooper())
     private val scheduleTimer = Handler(Looper.getMainLooper())
     private var scheduleQueued = false
-    private val scheduleTick = Runnable { checkOpenTabs() }
+    private val scheduleTick = Runnable {
+        // A page can stay open through general access after a timed grant ends.
+        // Change which budget is running at that boundary, even with no navigation.
+        if (settings.allowUntil.isNotEmpty()) updateDailyTime()
+        checkOpenTabs()
+    }
     private var limits: DailyLimits? = null
     private val closingEmbedded = mutableSetOf<GeckoSession>()
     private val dailyTick = Runnable { updateDailyTime() }
@@ -285,8 +300,8 @@ class MainActivity : Activity() {
                     zone == null || zone == ScheduleTime.zone) return@detect
                 updateDailyTime(flush = true)
                 if (BrowserClock.select(this, zone, true)) {
-                    store.review.changed("Schedule time zone updated from location")
-                    toast("Schedule time zone · " + zone.id)
+                    store.review.changed(tr("Schedule time zone updated from location"))
+                    toast(tr("Schedule time zone · ") + zone.id)
                     checkTime()
                 }
             }
@@ -335,9 +350,12 @@ class MainActivity : Activity() {
     /** One refused address, and whether it was a page shown inside the page (a frame) rather than a part. */
     private data class Refused(val url: String, val frame: Boolean)
 
+    private var builtLanguage = ""
+
     override fun onCreate(savedInstanceState: Bundle?) {
         Ui.useTheme(this)
         builtPalette = Ui.palette
+        builtLanguage = Languages.tag
         super.onCreate(savedInstanceState)
         val policyRestart = RestartActivity.consumeMarker(this)
         warm = policyRestart || shared != null
@@ -349,10 +367,10 @@ class MainActivity : Activity() {
             InstallReceipt.initialize(this, store, waitingClock())
         } catch (e: Exception) {
             android.util.Log.e("AllowlistBrowser", "Could not verify this installation", e)
-            AlertDialog.Builder(this).setTitle("Setup check unavailable")
-                .setMessage("Android couldn’t verify this installation. Try again to open the browser.")
-                .setPositiveButton("Try again") { _, _ -> recreate() }
-                .setNegativeButton("Close") { _, _ -> finish() }
+            AlertDialog.Builder(this).setTitle(tr("Setup check unavailable"))
+                .setMessage(tr("Android couldn’t verify this installation. Try again to open the browser."))
+                .setPositiveButton(tr("Try again")) { _, _ -> recreate() }
+                .setNegativeButton(tr("Close")) { _, _ -> finish() }
                 .setOnCancelListener { finish() }.show()
             return
         }
@@ -378,7 +396,7 @@ class MainActivity : Activity() {
         }
         if (savedInstanceState?.getBoolean("launch-link-handled") != true) pendingLink = linkFrom(intent)
         uploads().deleteRecursively()       // copies of files chosen last time
-        showNotice("Starting…")
+        showNotice(tr("Starting…"))
         if (settings.hasSchedules() && engineTime == null) {
             var begun = false
             val begin = {
@@ -435,7 +453,7 @@ class MainActivity : Activity() {
         if (limits != null) updateDailyTime(flush = true)
         timer.removeCallbacksAndMessages(null)
         // Back from Settings (or the phone's dark mode changed): take what changed.
-        if (Ui.paletteFor(this) != builtPalette) { recreate(); return }
+        if (Ui.paletteFor(this) != builtPalette || builtLanguage != Languages.tag) { recreate(); return }
         // Privacy switches the engine reads only at start: restart to apply them.
         if (engineSettings.isNotEmpty() && engineSignature() != engineSettings) { RestartActivity.restart(this); return }
         runtime?.settings?.let {
@@ -475,7 +493,12 @@ class MainActivity : Activity() {
     /** Apply all saved filter changes together, including the engine proxy and the guard's cache. */
     private fun takeListChanges() {
         val savedPause = store.generalAccessPause()
-        if ((store.settings() ?: Settings.starter.withPendingBlocks(store.pending())) != settings.withoutExpiredBlocks()) RestartActivity.restart(this)
+        val saved = store.settings() ?: Settings.starter.withPendingBlocks(store.pending())
+        if (saved != settings.withoutExpiredBlocks()) {
+            // A page just approved opens after the restart, in the tab that refused it.
+            saveTabs(livePolicy(saved, savedPause))
+            RestartActivity.restart(this)
+        }
         // Paused or resumed from Settings or Admin › Browser mode.
         else if (savedPause == generalPause) openAccess.saved = null     // changed and changed back: nothing tighter is left
         else {
@@ -547,10 +570,29 @@ class MainActivity : Activity() {
         webDownloads.recheck()
         if (settings.hasSchedules()) BrowserClock.remember(this)
         var changed = false
+        val at = if (tabs.any { it.pauseNoticeUntil != null }) ScheduleTime.read() else null
         for (tab in tabs) {
+            // Never load an old request automatically when its timer runs out.
+            val until = tab.pauseNoticeUntil
+            if (until != null && at != null && at >= until) {
+                tab.pauseNoticeUntil = null
+                val target = tab.blockedUrl
+                if (target != null && tab.blocked != null && !tab.unsafe && !tab.start) {
+                    val remaining = openAccess.pageProblem(target)
+                    block(tab, shortly(target), remaining ?: tr("This pause has ended."), target, retry = remaining == null)
+                }
+            }
             val url = tab.url ?: continue
             val reason = openAccess.pageProblem(url)
-            if (reason == null) { closeEmbedded(tab); continue }
+            if (reason == null) {
+                closeEmbedded(tab)
+                // The permission was taken back in Settings while this page may still be playing.
+                if (tab.protectedAllowed && !openAccess.allowsProtectedVideo(url)) {
+                    tab.protectedAllowed = false
+                    reload(tab)
+                }
+                continue
+            }
             closePage(tab, url, reason, refresh = false)
             changed = true
         }
@@ -561,7 +603,7 @@ class MainActivity : Activity() {
         if (startPage.visibility == View.VISIBLE) drawStartPage()
         scheduleTimer.removeCallbacks(scheduleTick)
         scheduleQueued = false
-        if (webDownloads.pending || tabs.any { it.url != null } || startPage.visibility == View.VISIBLE || recentTabs.hasRecent) {
+        if (webDownloads.pending || tabs.any { it.url != null || it.pauseNoticeUntil != null } || startPage.visibility == View.VISIBLE || recentTabs.hasRecent) {
             queueScheduleCheck()
         }
     }
@@ -576,7 +618,7 @@ class MainActivity : Activity() {
         embedded.close(session, allowed)
         if (!closingEmbedded.add(session)) return
         if (tab === current) refused.first().let { inner ->
-            toast("${shortly(inner)}: ${policy.restriction(inner) ?: openAccess.pageProblem(inner) ?: "Not on the list."}")
+            toast("${shortly(inner)}: ${policy.restriction(inner) ?: openAccess.pageProblem(inner) ?: tr("Not on the list.")}")
         }
         // It should be gone at once. If it isn't, load the page again: the guard refuses that part of it now.
         scheduleTimer.postDelayed({
@@ -763,7 +805,7 @@ class MainActivity : Activity() {
         tabsButton = Ui.button(this, "") { showTabList(tabSwitcher.visibility != View.VISIBLE) }.apply {
             minWidth = 0; minimumWidth = dp(48)
             setTypeface(typeface, Typeface.BOLD)
-            contentDescription = "Tabs"
+            contentDescription = tr("Tabs")
             setOnLongClickListener {
                 current?.let(::pickGroups)
                 true
@@ -771,12 +813,12 @@ class MainActivity : Activity() {
             accessibilityDelegate = object : View.AccessibilityDelegate() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
-                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Tab groups"))
+                    info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, tr("Tab groups")))
                 }
             }
         }
         address = AddressField(this).apply {
-            hint = getString(R.string.website_address)
+            hint = uiString(R.string.website_address)
             completer = { typed ->
                 if (!Ui.prefs(this@MainActivity).getBoolean(AddressCompletion.PREF, true)) null
                 else AddressCompletion.complete(typed, knownAddresses())
@@ -850,7 +892,7 @@ class MainActivity : Activity() {
                     // With Copy's order: Android shows it after Copy and Paste, before Share.
                     val copyOrder = menu.findItem(android.R.id.copy)?.order ?: 0
                     if (selectedLink() == null) menu.removeItem(copyClean)
-                    else if (menu.findItem(copyClean) == null) menu.add(Menu.NONE, copyClean, copyOrder, "Copy clean link")
+                    else if (menu.findItem(copyClean) == null) menu.add(Menu.NONE, copyClean, copyOrder, tr("Copy clean link"))
                     return true
                 }
                 override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
@@ -865,7 +907,7 @@ class MainActivity : Activity() {
             customInsertionActionModeCallback = keepInside
         }
         val menuInset = dp(48) - dp(44)
-        val menu = Ui.iconButton(this, R.drawable.ic_more_vertical, "Menu", onClick = ::showMenu).apply {
+        val menu = Ui.iconButton(this, R.drawable.ic_more_vertical, tr("Menu"), onClick = ::showMenu).apply {
             // Extend the hit area into the existing gap on the left while keeping the button's outline.
             background = android.graphics.drawable.InsetDrawable(background, menuInset, 0, 0, 0)
             setPadding(menuInset, 0, 0, 0)
@@ -920,7 +962,7 @@ class MainActivity : Activity() {
         }
         askBox = LinearLayout(this).apply { orientation = LinearLayout.VERTICAL; visibility = View.GONE }
         // Outlined like the Ask buttons: in pure black, only the outline and words light up.
-        watchHere = Ui.button(this, "Watch it in this tab") {}.apply {
+        watchHere = Ui.button(this, tr("Watch it in this tab")) {}.apply {
             background = Ui.rounded(this@MainActivity, Ui.PAPER, stroke = Ui.BLUE)
             setTextColor(Ui.BLUE); setTypeface(typeface, Typeface.BOLD)
             visibility = View.GONE
@@ -949,7 +991,7 @@ class MainActivity : Activity() {
 
             private fun dispatchToList(event: MotionEvent) = super.dispatchTouchEvent(event)
         }.apply { isFillViewport = true; isClickable = true }
-        undoTabButton = Ui.button(this, "Undo close tab", onClick = { undoCloseTab() }).apply {
+        undoTabButton = Ui.button(this, tr("Undo close tab"), onClick = { undoCloseTab() }).apply {
             background = Ui.rowPress(this@MainActivity)
             setTextColor(Ui.BLUE)
             textSize = 14f
@@ -958,9 +1000,9 @@ class MainActivity : Activity() {
         }
         val newTabButton = Ui.newTabButton(this) { newTab(null) }.apply {
             gravity = Gravity.START or Gravity.CENTER_VERTICAL
-            contentDescription = "Open a new tab"
+            contentDescription = tr("Open a new tab")
         }
-        tabOptions = Ui.iconButton(this, R.drawable.ic_expand_more, "Temporary tab options") { showTemporaryTabMenu() }.apply {
+        tabOptions = Ui.iconButton(this, R.drawable.ic_expand_more, tr("Temporary tab options")) { showTemporaryTabMenu() }.apply {
             tooltipText = contentDescription
             visibility = View.GONE
         }
@@ -979,7 +1021,7 @@ class MainActivity : Activity() {
         }
         tabTools = LinearLayout(this).apply { gravity = Gravity.CENTER_VERTICAL }
         tabDrag = TabReorderDrag(tabList)
-        reorderTabsButton = Ui.button(this, "Reorder") { setTabReordering(!reorderingTabs) }.apply {
+        reorderTabsButton = Ui.button(this, tr("Reorder")) { setTabReordering(!reorderingTabs) }.apply {
             minWidth = 0
             minimumWidth = 0
             textSize = 14f
@@ -993,7 +1035,7 @@ class MainActivity : Activity() {
             addView(tabTools, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             addView(reorderTabsButton, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(4) })
         }
-        val tabHeader = Ui.endOfLine(this, heading("Tabs"), tabControls, maxEndFraction = .73f).apply {
+        val tabHeader = Ui.endOfLine(this, heading(tr("Tabs")), tabControls, maxEndFraction = .73f).apply {
             setPadding(dp(20), dp(4), dp(16), dp(4))
         }
         tabSwitcher = column().apply {
@@ -1009,7 +1051,7 @@ class MainActivity : Activity() {
         // While a tab preview shows, these cover the Tabs view's top and bottom rows (see TabPreviews):
         // the paper, with a soft red pill behind the word, stronger while a finger is over it.
         fun cancelBar(edge: Int) = TextView(this).apply {
-            text = "Cancel"
+            text = tr("Cancel")
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
             gravity = Gravity.CENTER
@@ -1178,15 +1220,15 @@ class MainActivity : Activity() {
                     override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                         super.onInitializeAccessibilityNodeInfo(host, info)
                         if (host.isEnabled && host.isLongClickable) {
-                            val name = if (forward) "Show later pages in this tab" else "Show earlier pages in this tab"
+                            val name = if (forward) tr("Show later pages in this tab") else tr("Show earlier pages in this tab")
                             info.addAction(AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, name))
                         }
                     }
                 }
             }
-        val backButton = historyButton(false, R.drawable.ic_arrow_back, "Back") { back(system = false) }
-        val forwardButton = historyButton(true, R.drawable.ic_arrow_forward, "Forward") { forward() }
-        val loadButton = navButton(R.drawable.ic_reload, "Reload", false) {
+        val backButton = historyButton(false, R.drawable.ic_arrow_back, tr("Back")) { back(system = false) }
+        val forwardButton = historyButton(true, R.drawable.ic_arrow_forward, tr("Forward")) { forward() }
+        val loadButton = navButton(R.drawable.ic_reload, tr("Reload"), false) {
             if (tab != null && tab === current) {
                 if (tab.canStop) stopLoading(tab) else reload(tab)
             }
@@ -1209,7 +1251,7 @@ class MainActivity : Activity() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     if (host.isEnabled && host.isLongClickable) info.addAction(
-                        AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, "Desktop site options"))
+                        AccessibilityNodeInfo.AccessibilityAction(AccessibilityNodeInfo.ACTION_LONG_CLICK, tr("Desktop site options")))
                 }
             }
         }
@@ -1219,7 +1261,7 @@ class MainActivity : Activity() {
             if (page != null && reportButton != null && reportButton.isEnabled != page.hasReport) {
                 val available = page.hasReport
                 menu.tileState(reportButton, if (available) MenuTool.BLOCKED.description
-                    else "Blocked, no blocked requests recorded for this page", available)
+                    else tr("Blocked, no blocked requests recorded for this page"), available)
             }
             backButton.isEnabled = canBack(tab)
             forwardButton.isEnabled = canForward(tab)
@@ -1232,7 +1274,7 @@ class MainActivity : Activity() {
             if (showingStop != stop) {
                 showingStop = stop
                 loadButton.setImageResource(if (stop) R.drawable.ic_close else R.drawable.ic_reload)
-                loadButton.contentDescription = if (stop) "Stop loading" else "Reload"
+                loadButton.contentDescription = if (stop) tr("Stop loading") else tr("Reload")
             }
             loadButton.isEnabled = stop || tab?.canReload == true
             loadButton.isLongClickable = canChooseDesktop && !stop && loadButton.isEnabled
@@ -1240,17 +1282,17 @@ class MainActivity : Activity() {
         }
         refreshNavigation?.invoke()
         menu.navigation(backButton, forwardButton, loadButton) { newTab(null) }
-        val bookmarks = menu.pair("Bookmarks", R.drawable.ic_bookmarks, {
+        val bookmarks = menu.pair(tr("Bookmarks"), R.drawable.ic_bookmarks, {
             if (tabSwitcher.visibility == View.VISIBLE) showTabList(false)
             if (address.hasFocus()) hideKeyboard()
             if (tab?.start == false) tab.backedToStart = false
             showStartPage(true, jumpToBookmarks = true)
-        }, "Add", "Add bookmark", ::addBookmark, R.drawable.ic_add_bookmark)
+        }, tr("Add"), tr("Add bookmark"), ::addBookmark, R.drawable.ic_add_bookmark)
 
         val across = if (tabs.any { searchableRegularTab(it) != null }) ::openTabSearch else null
         val find = if (page != null && here != null) {
-            menu.pair("Find in page", R.drawable.ic_find, { page.use { openFind() } },
-                "Across tabs", "Find across tabs", across)
+            menu.pair(tr("Find in page"), R.drawable.ic_find, { page.use { openFind() } },
+                tr("Across tabs"), tr("Find across tabs"), across)
         } else across?.let(menu::findAcrossTabs)
         val prefs = Ui.prefs(this)
         val layout = MenuLayout.read(prefs.getString(MenuLayout.KEY, null))
@@ -1274,14 +1316,14 @@ class MainActivity : Activity() {
                 MenuTool.READER -> menu.tile(tool.label, R.drawable.ic_reader, tool.description, hold = { readerOptions(this) }) {
                     page.use { openReader() }
                 }
-                MenuTool.SHARE -> icon(R.drawable.ic_share) { page.use { if (!shareText(here)) toast("Sharing is unavailable.") } }
+                MenuTool.SHARE -> icon(R.drawable.ic_share) { page.use { if (!shareText(here)) toast(tr("Sharing is unavailable.")) } }
                 MenuTool.PRINT -> menu.tile(tool.label, R.drawable.ic_print, if (printable) tool.description
-                    else "Print requires a listed page and web downloads", enabled = printable) { page.print() }
+                    else tr("Print requires a listed page and web downloads"), enabled = printable) { page.print() }
                 MenuTool.BLOCKED -> reportButton
                 MenuTool.TRANSLATE -> {
                     val known = PageTranslation.confirmed(this, tab.session)
                     menu.tile(tool.label, R.drawable.ic_translate,
-                        if (known) tool.description else "Translate, tap to check available languages",
+                        if (known) tool.description else tr("Translate, tap to check available languages"),
                         muted = !known) { page.translate() }
                 }
                 MenuTool.SHORTCUT -> if (tab.temporary) null else icon(R.drawable.ic_shortcut) { page.shortcut() }
@@ -1291,7 +1333,7 @@ class MainActivity : Activity() {
         }
         val buttons = layout.order.associateWith(::button)
         menu.tools(layout.icons(MenuPlace.MAIN).mapNotNull(buttons::get),
-            menu.tile("Settings", R.drawable.ic_settings) { openSettings() },
+            menu.tile(tr("Settings"), R.drawable.ic_settings) { openSettings() },
             layout.icons(MenuPlace.MORE).mapNotNull(buttons::get)) {
             val unavailable = buttons.filterValues { it?.isEnabled != true }.keys +
                 if (find == null) setOf(MenuTool.FIND) else emptySet()
@@ -1343,10 +1385,18 @@ class MainActivity : Activity() {
     private fun onShorts() = visiblePage()?.let { Allowlist.parseAddress(it, false) }?.isYouTubeShort() == true
 
     @Suppress("DEPRECATION")
-    private fun openSettings(screen: SettingsActivity.Screen = SettingsActivity.Screen.HOME, allow: Request? = null) {
+    private fun openSettings(
+        screen: SettingsActivity.Screen = SettingsActivity.Screen.HOME, allow: Request? = null, protectedVideo: Allowlist.Entry? = null,
+        filesFor: String? = null, refusedHosts: List<String> = emptyList(),
+    ) {
         val intent = Intent(this, SettingsActivity::class.java)
             .putExtra(SettingsActivity.ENTRY_SCREEN, screen.name)
         if (allow != null) intent.putExtra(SettingsActivity.ALLOW_ENTRY, allow.encode())
+        if (protectedVideo != null) intent.putExtra(SettingsActivity.ALLOW_PROTECTED_VIDEO, Settings.show(protectedVideo))
+        if (filesFor != null) {
+            intent.putExtra(SettingsActivity.FILE_OWNER, filesFor)
+            intent.putStringArrayListExtra(SettingsActivity.FILE_HOSTS, ArrayList(refusedHosts))
+        }
         if (screen == SettingsActivity.Screen.HOME) visiblePage()?.let { url ->
             // Host blocks still work when a path cannot be safely represented as a page rule.
             intent.putExtra(SettingsActivity.HOST_TO_BLOCK, Allowlist.parseAddress(url, false)?.host)
@@ -1361,7 +1411,7 @@ class MainActivity : Activity() {
         private val version = tab.documentVersion
         private val reports = if (session?.settings?.usePrivateMode == true) tab.privateReports else blocked
         private val key = pageKey(url)
-        val hasReport get() = !reports[key].isNullOrEmpty()
+        val hasReport get() = !reports[key].isNullOrEmpty() || tab.protectedRefused != null
         fun showReport() = use { showBlocked(tab, url, reports[key].orEmpty()) }
 
         private fun valid() = started && !isFinishing && !isDestroyed && current === tab &&
@@ -1370,7 +1420,7 @@ class MainActivity : Activity() {
             settings.withoutExpiredBlocks() == (store.settings() ?: Settings.starter.withPendingBlocks(store.pending()))
 
         fun use(action: () -> Unit) {
-            if (valid()) action() else toast("The page or its access changed. Open the menu again.")
+            if (valid()) action() else toast(tr("The page or its access changed. Open the menu again."))
         }
 
         fun reloadOptions(anchor: View) = use {
@@ -1385,18 +1435,18 @@ class MainActivity : Activity() {
                 toggle = { use {
                     tab.gameView = !tab.gameView
                     applyDesktopDisplay(tab)
-                    if (tab.gameView) toast("Pinch to zoom. Move two fingers to pan. Tap with one finger.")
+                    if (tab.gameView) toast(tr("Pinch to zoom. Move two fingers to pan. Tap with one finger."))
                 } },
                 reset = { use { desktopFrame.reset() } },
                 turn = { use {
-                    AlertDialog.Builder(this@MainActivity).setTitle("Rotation for this tab")
+                    AlertDialog.Builder(this@MainActivity).setTitle(tr("Rotation for this tab"))
                         .setSingleChoiceItems(DesktopRotation.entries.map { it.label }.toTypedArray(), tab.rotation.ordinal) { dialog, i ->
                             dialog.dismiss()
                             use {
                                 tab.rotation = DesktopRotation.entries[i]
                                 applyDesktopDisplay(tab)
                             }
-                        }.setNegativeButton("Cancel", null).show()
+                        }.setNegativeButton(tr("Cancel"), null).show()
                 } })
             if (keyboardVisible(anchor)) keepKeyboardForMenu(options.window, anchor)
             options.show(anchor, content.height)
@@ -1423,15 +1473,14 @@ class MainActivity : Activity() {
             val controller = runtime?.storageController ?: return@use
             fun matchingTabs() = tabs.filter { site.contains(it.url) || site.contains(it.restoreUrl) || site.contains(it.requested) }
             val affected = matchingTabs()
-            val count = if (affected.size == 1) "this tab" else "${affected.size} tabs"
-            AlertDialog.Builder(this@MainActivity).setTitle("Shred data for ${site.host}?")
-                .setMessage("Close $count and clear cookies, stored data and cached files for ${site.scope}. " +
-                    "You may be signed out. Unsaved edits will be lost. History, bookmarks and downloads stay.")
-                .setNegativeButton("Cancel", null)
-                .setPositiveButton("Shred") { _, _ ->
+            val count = if (affected.size == 1) tr("this tab") else tr("{0} tabs", affected.size)
+            AlertDialog.Builder(this@MainActivity).setTitle(tr("Shred data for {0}?", site.host))
+                .setMessage(tr("Close {0} and clear cookies, stored data and cached files for {1}. You may be signed out. Unsaved edits will be lost. History, bookmarks and downloads stay.", count, site.scope))
+                .setNegativeButton(tr("Cancel"), null)
+                .setPositiveButton(tr("Shred")) { _, _ ->
                     use confirmed@{
                         if (affected != matchingTabs()) {
-                            toast("The open tabs changed. Try again.")
+                            toast(tr("The open tabs changed. Try again."))
                             return@confirmed
                         }
                         affected.forEach { it.session?.let { session -> takeBackVideo(session, select = false) } }
@@ -1447,26 +1496,26 @@ class MainActivity : Activity() {
                             StorageController.ClearFlags.ALL_CACHES
                         val result = if (site.subdomains) controller.clearDataFromBaseDomain(site.host, flags)
                             else controller.clearDataFromHost(site.host, flags)
-                        result.accept({ toast("Cleared site data for ${site.host}") },
-                            { toast("Tabs closed. Couldn’t clear all site data.") })
+                        result.accept({ toast(tr("Cleared site data for {0}", site.host)) },
+                            { toast(tr("Tabs closed. Couldn’t clear all site data.")) })
                     }
                 }.show()
         }
 
         fun savePdf() {
-            if (session == null || !printable()) { toast("Saving a PDF requires an allowed page and web downloads."); return }
+            if (session == null || !printable()) { toast(tr("Saving a PDF requires an allowed page and web downloads.")); return }
             pageOutput.start(session, url, tab.label, print = false, allowed = ::printable)
         }
 
         private fun printable() = valid() && store.webDownloadsEnabled() && downloadAllowed(url)
 
         fun print() {
-            if (session == null || !printable()) { toast("Printing requires an allowed page and web downloads."); return }
-            AlertDialog.Builder(this@MainActivity).setTitle("Print or save PDF")
-                .setItems(arrayOf("Print…", "Save PDF to Downloads")) { _, which ->
+            if (session == null || !printable()) { toast(tr("Printing requires an allowed page and web downloads.")); return }
+            AlertDialog.Builder(this@MainActivity).setTitle(tr("Print or save PDF"))
+                .setItems(arrayOf(tr("Print…"), tr("Save PDF to Downloads"))) { _, which ->
                     if (printable()) pageOutput.start(session, url, tab.label, print = which == 0, allowed = ::printable)
-                    else toast("The page or its access changed. Open the menu again.")
-                }.setNegativeButton("Cancel", null).show()
+                    else toast(tr("The page or its access changed. Open the menu again."))
+                }.setNegativeButton(tr("Cancel"), null).show()
         }
     }
 
@@ -1486,10 +1535,10 @@ class MainActivity : Activity() {
         if (tabs.size < Store.MAX_TABS) { newTab(url); return }
         // History normally opens a fresh tab. At the limit, let the reader decide before
         // navigating away from a page that may contain unfinished work.
-        AlertDialog.Builder(this).setTitle("${Store.MAX_TABS} tabs open")
-            .setMessage("Open this history page in the current tab?")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Open in this tab") { _, _ -> openHere(url) }.show()
+        AlertDialog.Builder(this).setTitle(tr("{0} tabs open", Store.MAX_TABS))
+            .setMessage(tr("Open this history page in the current tab?"))
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Open in this tab")) { _, _ -> openHere(url) }.show()
     }
 
     private fun openFind(term: String? = null, options: FindOptions? = null, returnToResults: (() -> Unit)? = null) {
@@ -1547,7 +1596,7 @@ class MainActivity : Activity() {
                 tab in tabs && tab.session === session && tab.documentVersion == version && searchableRegularTab(tab) == url
             }
         }
-        if (pages.isEmpty()) { toast("Open a page first."); return }
+        if (pages.isEmpty()) { toast(tr("Open a page first.")); return }
         tabSearch = TabSearch(this, pages, pagePorts, term, { page, term, options ->
             if (page.available()) {
                 page.select()
@@ -1586,16 +1635,34 @@ class MainActivity : Activity() {
         fun line(t: String, size: Float, color: Int, bold: Boolean = false) = TextView(this).apply {
             text = t; textSize = size; setTextColor(color); if (bold) setTypeface(typeface, Typeface.BOLD)
         }
-        column.addView(line(if (found.isEmpty()) "The browser hasn’t recorded any blocked requests for this page."
-            else "The browser stopped these requests while loading this page.", 15f, Ui.INK))
+        val protectedSite = tab.protectedRefused
+        lateinit var dialog: AlertDialog
+        if (protectedSite != null) column.addView(LinearLayout(this).apply {
+            gravity = Gravity.CENTER_VERTICAL
+            setPadding(0, 0, 0, dp(if (found.isEmpty()) 0 else 14))
+            val temporary = tab.session?.settings?.usePrivateMode == true
+            addView(LinearLayout(this@MainActivity).apply {
+                orientation = LinearLayout.VERTICAL
+                addView(line(tr("Protected video and music"), 16f, Ui.INK, bold = true))
+                addView(line(if (temporary) tr("Not available with temporary site data") else tr("Not allowed for {0}", protectedSite.host), 13f, Ui.GREY))
+            }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
+            if (!temporary) addView(Ui.button(this@MainActivity, tr("Allow with PIN")) {
+                dialog.dismiss()
+                page.use { openProtectedApproval(protectedSite) }
+            }.apply { contentDescription = tr("Allow protected video and music for {0} with the PIN", protectedSite.host) },
+                LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
+        })
+        if (found.isNotEmpty() || protectedSite == null) column.addView(line(
+            if (found.isEmpty()) tr("The browser hasn’t recorded any blocked requests for this page.")
+            else tr("The browser stopped these requests while loading this page."), 15f, Ui.INK))
         val rows = found.map { (host, seen) -> Triple(host, seen, KnownHosts.describeUrl(seen.url)) }
             .sortedBy { (_, _, info) -> if (info.kind.needed) 0 else 1 }
         for ((host, seen, info) in rows) {
             // Helpers are for parts only, so a page shown inside this one is asked for as a page.
             val r = if (seen.frame) Request.embeddedPageOf(seen.url) else owner?.let { Request.Extra(it, info.suggest) }
             val inside = when (r) {
-                is Request.Page -> "only " + r.page.host + r.page.shown
-                is Request.Site -> "all of " + r.entry.host
+                is Request.Page -> tr("only {0}", r.page.host + r.page.shown)
+                is Request.Site -> tr("all of ") + r.entry.host
                 else -> null
             }?.takeIf { seen.frame }
             column.addView(LinearLayout(this).apply {
@@ -1606,19 +1673,19 @@ class MainActivity : Activity() {
                     addView(line(host, 16f, Ui.INK, bold = true))
                     addView(line(info.label, 13f, Ui.GREY))
                     if (inside != null && info.kind.needed && info.kind != KnownHosts.Kind.CAPTCHA)
-                        addView(line("A page inside this one. Asks for $inside.", 13f, Ui.GREY))
+                        addView(line(tr("A page inside this one. Asks for {0}.", inside), 13f, Ui.GREY))
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 when {
-                    !info.kind.needed -> addView(line("Not needed", 13f, Ui.GREY))
-                    info.kind == KnownHosts.Kind.CAPTCHA -> addView(line("Switch on in\nAdmin › Site rules", 13f, Ui.GREY))
+                    !info.kind.needed -> addView(line(tr("Not needed"), 13f, Ui.GREY))
+                    info.kind == KnownHosts.Kind.CAPTCHA -> addView(line(tr("Switch on in\nAdmin › Site rules"), 13f, Ui.GREY))
                     r == null -> Unit
-                    r in asked -> addView(line("Asked", 13f, Ui.BLUE))
-                    else -> addView(Ui.button(this@MainActivity, "Ask to allow") {}.apply {
-                        contentDescription = if (inside != null) "Ask for $inside" else "Ask to allow $host for this page"
+                    r in asked -> addView(line(tr("Asked"), 13f, Ui.BLUE))
+                    else -> addView(Ui.button(this@MainActivity, tr("Ask to allow")) {}.apply {
+                        contentDescription = if (inside != null) tr("Ask for {0}", inside) else tr("Ask to allow {0} for this page", host)
                         setOnClickListener {
                             RequestForm.show(this@MainActivity, store, r, if (r is Request.Extra) tab.title else "") { issue ->
                                 if (issue != null) Toast.makeText(this@MainActivity, issue, Toast.LENGTH_SHORT).show()
-                                else { isEnabled = false; text = "Asked" }
+                                else { isEnabled = false; text = tr("Asked") }
                             }
                         }
                     }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(8) })
@@ -1628,19 +1695,33 @@ class MainActivity : Activity() {
         val askable = rows.filter { (_, _, info) -> info.kind.needed && info.kind != KnownHosts.Kind.CAPTCHA }
         val parts = askable.any { !it.second.frame }
         val frames = askable.any { it.second.frame }
-        val ownerKind = if (owner?.startsWith("https://") == true) "page" else "site"
+        val ownerKind = if (owner?.startsWith("https://") == true) tr("page") else tr("site")
         if (parts || frames) column.addView(line(listOfNotNull(
-            "A request is for this $ownerKind only, for its pictures, scripts and sound.".takeIf { parts && !frames },
-            "A request for a picture, script or sound is for this $ownerKind only.".takeIf { parts && frames },
-            "A page shown inside this one is asked for as a page, by its own address.".takeIf { frames },
-            if (parts && frames) "Each waits in Settings until it's approved with the PIN." else "It waits in Settings until it's approved with the PIN.",
+            tr("A request is for this {0} only, for its pictures, scripts and sound.", ownerKind).takeIf { parts && !frames },
+            tr("A request for a picture, script or sound is for this {0} only.", ownerKind).takeIf { parts && frames },
+            tr("A page shown inside this one is asked for as a page, by its own address.").takeIf { frames },
+            if (parts && frames) tr("Each waits in Settings until it's approved with the PIN.") else tr("It waits in Settings until it's approved with the PIN."),
         ).joinToString(" "), 13f, Ui.GREY).apply { setPadding(0, dp(14), 0, 0) })
-        AlertDialog.Builder(this).setTitle("Blocked on this page")
+        // Only exact host names cross to the private PIN screen. Never send a frame,
+        // a CAPTCHA endpoint, a signed media URL, or arbitrary request parameters.
+        val files = rows.filter { (_, item, info) -> !item.frame && info.kind != KnownHosts.Kind.CAPTCHA }
+            .map { it.first }.take(200)
+        val youtube = Allowlist.parseAddress(url, false)?.host?.let(YouTubeFile::onYouTube) == true
+        val review = when {
+            // A temporary YouTube approval has no permanent owner for extras.
+            youtube && policy.listedNow(url) -> owner.orEmpty()
+            owner != null && FileReview(settings, owner, files).entries.isNotEmpty() -> owner
+            else -> null
+        }
+        dialog = AlertDialog.Builder(this).setTitle(tr("Blocked on this page"))
             .setView(ScrollView(this).apply { addView(column) })
-            .setPositiveButton("Close", null)
-            .setNeutralButton("Settings") { _, _ -> openSettings() }
+            .setPositiveButton(tr("Close"), null)
+            .setNeutralButton(if (review == null) tr("Settings") else tr("Review files")) { _, _ ->
+                if (review == null) openSettings()
+                else page.use { openSettings(SettingsActivity.Screen.RULES, filesFor = review, refusedHosts = files) }
+            }
             .apply {
-                if (rows.isNotEmpty()) setNegativeButton("Allow with PIN") { _, _ ->
+                if (rows.isNotEmpty()) setNegativeButton(tr("Allow with PIN")) { _, _ ->
                     fun choose(index: Int) = page.use {
                         val (host, seen, info) = rows[index]
                         if (info.kind == KnownHosts.Kind.CAPTCHA) {
@@ -1653,15 +1734,15 @@ class MainActivity : Activity() {
                         }
                         if (info.kind.needed) scopes()
                         else AlertDialog.Builder(this@MainActivity).setTitle(host)
-                            .setMessage(info.label + "\n\nThis request is usually unnecessary. Allowing it can share information about your visit. Tracking protection still applies.")
-                            .setPositiveButton("Review options") { _, _ -> scopes() }
-                            .setNegativeButton("Cancel", null).show()
+                            .setMessage(info.label + tr("\n\nThis request is usually unnecessary. Allowing it can share information about your visit. Tracking protection still applies."))
+                            .setPositiveButton(tr("Review options")) { _, _ -> scopes() }
+                            .setNegativeButton(tr("Cancel"), null).show()
                     }
                     if (rows.size == 1) choose(0)
                     else page.use {
-                        AlertDialog.Builder(this@MainActivity).setTitle("Choose a blocked host")
+                        AlertDialog.Builder(this@MainActivity).setTitle(tr("Choose a blocked host"))
                             .setItems(rows.map { it.first }.toTypedArray()) { _, i -> choose(i) }
-                            .setNegativeButton("Cancel", null).show()
+                            .setNegativeButton(tr("Cancel"), null).show()
                     }
                 }
             }
@@ -1681,14 +1762,14 @@ class MainActivity : Activity() {
         val page = tab?.url?.takeIf { tab.blocked == null && policy.allowsPage(it) }
         val existing = page?.let { Bookmark.of(it, null) }?.let { b -> bookmarks.any { it.url == b.url } } == true
         val url = EditText(this).apply {
-            hint = getString(R.string.website_address)
+            hint = uiString(R.string.website_address)
             isSingleLine = true
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_URI
             importantForAutofill = View.IMPORTANT_FOR_AUTOFILL_NO
             if (!existing) setText(page.orEmpty())
         }
         val name = EditText(this).apply {
-            hint = "Name (optional)"
+            hint = tr("Name (optional)")
             isSingleLine = true
             if (!existing && page != null) setText(tab.title)
         }
@@ -1697,15 +1778,15 @@ class MainActivity : Activity() {
             addView(url)
             addView(name, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
-        val dialog = AlertDialog.Builder(this).setTitle("Add bookmark")
-            .setView(form).setNegativeButton("Cancel", null).setPositiveButton("Add", null).show()
+        val dialog = AlertDialog.Builder(this).setTitle(tr("Add bookmark"))
+            .setView(form).setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Add"), null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val address = Allowlist.parseAddress(url.text.toString())
             val b = address?.let { Bookmark.of(it.url, name.text.toString()) }
             when {
-                b == null -> url.error = "Enter a web address"
-                !policy.allowsPage(b.url) -> url.error = "This address can’t open with the current list"
-                bookmarks.any { it.url == b.url } -> url.error = "This page is already bookmarked"
+                b == null -> url.error = tr("Enter a web address")
+                !policy.allowsPage(b.url) -> url.error = tr("This address can’t open with the current list")
+                bookmarks.any { it.url == b.url } -> url.error = tr("This page is already bookmarked")
                 else -> {
                     toggleBookmark(b.url, b.title)
                     dialog.dismiss()
@@ -1721,21 +1802,21 @@ class MainActivity : Activity() {
         bookmarks = Bookmark.toggle(bookmarks, b)
         store.saveBookmarks(bookmarks)
         if (adding) store.updateUsage { it.added(Usage.bookmark(b), System.currentTimeMillis()) }
-        toast(if (adding) "Bookmarked" else "Bookmark removed")
+        toast(if (adding) tr("Bookmarked") else tr("Bookmark removed"))
     }
 
     private fun renameBookmark(bookmark: Bookmark) {
         val name = EditText(this).apply {
-            hint = "Name"
+            hint = tr("Name")
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             isSingleLine = true
             setText(bookmark.title)
             selectAll()
         }
-        AlertDialog.Builder(this).setTitle("Rename bookmark")
+        AlertDialog.Builder(this).setTitle(tr("Rename bookmark"))
             .setView(column().apply { addView(name) })
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ ->
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Save")) { _, _ ->
                 bookmarks = Bookmark.rename(bookmarks, bookmark, name.text.toString())
                 store.saveBookmarks(bookmarks)
                 drawStartPage()
@@ -1753,6 +1834,7 @@ class MainActivity : Activity() {
             settings.group(settings.generalAccessGroup),
             settings.scheduledBlockedSites(), settings.scheduledAllowedSites(), safeBrowsingOn(), generalPause,
             siteBlockUntil = settings.siteBlockUntil, clock = engineTime,
+            temporaryHosts = TemporaryAccess(settings.allowUntil, settings.activeYouTubeFiles).hosts(),
         ))
         engineSettings = engineSignature()
         val rt = runtime(this, config.path, safeBrowsingOn())
@@ -1774,7 +1856,7 @@ class MainActivity : Activity() {
 
     private fun failClosed(why: String) {
         Log.e(TAG, "guard not running: $why")
-        runOnUiThread { showNotice("The browser couldn't start its filter, so nothing will load.\n\n$why") }
+        runOnUiThread { showNotice(tr("The browser couldn't start its filter, so nothing will load.\n\n{0}", why)) }
     }
 
     private val guardDelegate = object : WebExtension.MessageDelegate {
@@ -1939,6 +2021,8 @@ class MainActivity : Activity() {
                 if (tab === current) youtubeNotice?.hide()
                 tab.interacted = false
                 tab.edited = false
+                tab.protectedRefused = null
+                tab.protectedAllowed = false
                 tab.documentVersion++
                 tab.scrollY = 0
                 if (tab === current) pageScroll.reset()
@@ -1949,7 +2033,7 @@ class MainActivity : Activity() {
                 tab.previewEpoch = SavedPreviews.epoch
                 tab.previewTaken = false
                 tab.contentPainted = false
-                if (tab == current) { closeFind(); reader?.dismiss(); translation?.dismiss() }
+                if (tab == current) { closeFind(); reader?.dismiss(); translation?.dismiss(); closeProtectedQuestion() }
                 tab.awaitingStart = false
                 setProgress(session, LoadBar.REQUESTED)
             }
@@ -2040,7 +2124,7 @@ class MainActivity : Activity() {
         }
         s.mediaSessionDelegate = mediaDelegate(tab)
         s.selectionActionDelegate = pageSelection
-        s.permissionDelegate = denyAll
+        s.permissionDelegate = sitePermissions
         s.promptDelegate = prompts
         s.open(runtime!!)
         // The page script (Reader view, Find across tabs with a pattern) answers to this tab only.
@@ -2098,6 +2182,8 @@ class MainActivity : Activity() {
         tab.underIsReply = false
         tab.privateReports.clear()
         tab.edited = false
+        tab.protectedRefused = null
+        tab.protectedAllowed = false
         tab.contentPainted = false
         if (session.isOpen) session.close()
     }
@@ -2148,7 +2234,7 @@ class MainActivity : Activity() {
         if (crashed && policy.allowsPage(url) && !tab.recovery.tryAutomaticReload(SystemClock.elapsedRealtime())) {
             tab.url = null
             tab.title = ""
-            block(tab, shortly(url), "This tab stopped twice. Automatic reloads are paused.", url, retry = true)
+            block(tab, shortly(url), tr("This tab stopped twice. Automatic reloads are paused."), url, retry = true)
             saveTabs()
             updateBar()
             return
@@ -2160,15 +2246,20 @@ class MainActivity : Activity() {
         load(tab, url)
     }
 
-    private val denyAll = object : GeckoSession.PermissionDelegate {
+    private val sitePermissions = object : GeckoSession.PermissionDelegate {
         override fun onAndroidPermissionsRequest(
             session: GeckoSession, permissions: Array<out String>?, callback: GeckoSession.PermissionDelegate.Callback
         ) = callback.reject()
 
-        // Everything is refused, except autoplay when "Block autoplay" is off.
+        // Everything is refused, except autoplay when "Block autoplay" is off, and protected video on
+        // sites the PIN allowed it for.
         override fun onContentPermissionRequest(
             session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission
         ): GeckoResult<Int> {
+            if (perm.permission == GeckoSession.PermissionDelegate.PERMISSION_MEDIA_KEY_SYSTEM_ACCESS) return GeckoResult.fromValue(
+                if (mayPlayProtected(session, perm)) GeckoSession.PermissionDelegate.ContentPermission.VALUE_ALLOW
+                else GeckoSession.PermissionDelegate.ContentPermission.VALUE_DENY
+            )
             val autoplay = perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_AUDIBLE ||
                 perm.permission == GeckoSession.PermissionDelegate.PERMISSION_AUTOPLAY_INAUDIBLE
             return GeckoResult.fromValue(
@@ -2184,6 +2275,62 @@ class MainActivity : Activity() {
             callback: GeckoSession.PermissionDelegate.MediaCallback
         ) = callback.reject()
     }
+
+    /**
+     * The engine asks again for every page, so a permission taken back is gone at the next one. A page
+     * inside another counts as part of the page in the tab: the list already decided that it may be there.
+     */
+    private fun mayPlayProtected(session: GeckoSession, perm: GeckoSession.PermissionDelegate.ContentPermission): Boolean {
+        val tab = tabs.firstOrNull { it.session === session } ?: return false
+        val url = tab.url ?: return false
+        val site = ProtectedVideo.siteOf(url) ?: return false
+        // The document that asks must be the one in the tab, not one being left.
+        if (ProtectedVideo.siteOf(perm.uri) != site || openAccess.pageProblem(url) != null) return false
+        // A session meant to leave no trace never starts Android's Widevine setup.
+        val temporary = perm.privateMode || session.settings.usePrivateMode
+        if (!temporary && openAccess.allowsProtectedVideo(url)) {
+            tab.protectedAllowed = true
+            tab.protectedRefused = null
+            return true
+        }
+        val first = tab.protectedRefused == null
+        tab.protectedRefused = site
+        if (first && tab === current) refreshNavigation?.invoke()
+        if (!temporary) offerProtectedVideo(tab, site)
+        return false
+    }
+
+    private fun offerProtectedVideo(tab: Tab, site: Allowlist.Entry) {
+        // Players change the page's address as they go, so compare the site.
+        fun showing() = tab === current && ProtectedVideo.siteOf(tab.url) == site && tab.blocked == null && !tab.start && started &&
+            !isFinishing && !isDestroyed && tabSwitcher.visibility != View.VISIBLE
+        if (!showing() || !hasWindowFocus() || wholeScreenOn || address.hasFocus() || !protectedReminders.shouldAsk(site)) return
+        val silence = CheckBox(this).apply {
+            text = tr("Don’t ask again for this site")
+            textSize = 16f
+            setTextColor(Ui.INK)
+            minHeight = dp(48)
+        }
+        val question = AlertDialog.Builder(this).setTitle(tr("Play protected video?"))
+            .setMessage(tr("{0} wants to play video or music that’s protected against copying. Your trusted partner can allow this site with the PIN.", site.host))
+            .setView(column().apply { setPadding(dp(20), dp(4), dp(20), 0); addView(silence) })
+            .setPositiveButton(tr("Allow with PIN")) { _, _ -> if (showing()) openProtectedApproval(site) }
+            .setNegativeButton(tr("Not now")) { _, _ -> if (silence.isChecked) protectedReminders.silence(site) }
+            .show()
+        protectedQuestion = site to question
+        question.setOnDismissListener { if (protectedQuestion?.second === question) protectedQuestion = null }
+    }
+
+    /** The question belongs to the page in front. Closed unanswered, the site's next page may ask again. */
+    private fun closeProtectedQuestion(unless: Allowlist.Entry? = null) {
+        val (site, question) = protectedQuestion ?: return
+        if (site == unless) return
+        protectedQuestion = null
+        question.dismiss()
+        protectedReminders.askAgain(site)
+    }
+
+    private fun openProtectedApproval(site: Allowlist.Entry) = openSettings(SettingsActivity.Screen.ALLOW, protectedVideo = site)
 
     /** Pop-ups a page asks for. Only these five; logins, text prompts and the rest are dismissed. */
     private val prompts = object : PromptDelegate {
@@ -2208,10 +2355,10 @@ class MainActivity : Activity() {
             val builder = AlertDialog.Builder(this@MainActivity).setView(list)
             prompt.title?.takeIf { it.isNotBlank() }?.let { builder.setTitle(it) }
             if (multiple) {
-                builder.setPositiveButton("OK") { _, _ ->
+                builder.setPositiveButton(tr("OK")) { _, _ ->
                     val chosen = rows.indices.filter { list.isItemChecked(it) }.mapNotNull { rows[it].choice }
                     if (!prompt.isComplete) r.complete(prompt.confirm(chosen.toTypedArray()))
-                }.setNegativeButton("Cancel", null)
+                }.setNegativeButton(tr("Cancel"), null)
             }
             val dialog = builder.setOnDismissListener { if (!prompt.isComplete) r.complete(prompt.dismiss()) }.create()
             if (!multiple) list.setOnItemClickListener { _, _, i, _ ->
@@ -2229,7 +2376,7 @@ class MainActivity : Activity() {
         override fun onAlertPrompt(session: GeckoSession, prompt: PromptDelegate.AlertPrompt): GeckoResult<PromptResponse> {
             val r = GeckoResult<PromptResponse>()
             AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "")
-                .setPositiveButton("OK") { _, _ -> if (!prompt.isComplete) r.complete(prompt.dismiss()) }
+                .setPositiveButton(tr("OK")) { _, _ -> if (!prompt.isComplete) r.complete(prompt.dismiss()) }
                 .setOnDismissListener { if (!prompt.isComplete) r.complete(prompt.dismiss()) }
                 .show()
             return r
@@ -2238,8 +2385,8 @@ class MainActivity : Activity() {
         override fun onButtonPrompt(session: GeckoSession, prompt: PromptDelegate.ButtonPrompt): GeckoResult<PromptResponse> {
             val r = GeckoResult<PromptResponse>()
             AlertDialog.Builder(this@MainActivity).setMessage(prompt.message ?: "")
-                .setPositiveButton("OK") { _, _ -> r.complete(prompt.confirm(PromptDelegate.ButtonPrompt.Type.POSITIVE)) }
-                .setNegativeButton("Cancel") { _, _ -> r.complete(prompt.confirm(PromptDelegate.ButtonPrompt.Type.NEGATIVE)) }
+                .setPositiveButton(tr("OK")) { _, _ -> r.complete(prompt.confirm(PromptDelegate.ButtonPrompt.Type.POSITIVE)) }
+                .setNegativeButton(tr("Cancel")) { _, _ -> r.complete(prompt.confirm(PromptDelegate.ButtonPrompt.Type.NEGATIVE)) }
                 .setOnDismissListener { if (!prompt.isComplete) r.complete(prompt.dismiss()) }
                 .show()
             return r
@@ -2248,10 +2395,10 @@ class MainActivity : Activity() {
         /** A page's "choose a file" button: Android's own picker, if the setting allows it. */
         override fun onFilePrompt(session: GeckoSession, prompt: PromptDelegate.FilePrompt): GeckoResult<PromptResponse> {
             val listed = tabs.firstOrNull { it.session === session }?.url?.let {
-                settings.listsAddress(it) && policy.allowsPage(it)
+                policy.listedNow(it) && policy.allowsPage(it)
             } ?: false
             if (!listed || !settings.allowFiles || prompt.type == PromptDelegate.FilePrompt.Type.FOLDER) {
-                if (!settings.allowFiles) toast("Opening files is turned off in Settings.")
+                if (!settings.allowFiles) toast(tr("Opening files is turned off in Settings."))
                 return GeckoResult.fromValue(prompt.dismiss())
             }
             filePrompt?.let { (p, r) -> if (!p.isComplete) r.complete(p.dismiss()) }
@@ -2267,7 +2414,7 @@ class MainActivity : Activity() {
                 startActivityForResult(pick, PICK_FILE)
             } catch (e: ActivityNotFoundException) {
                 filePrompt = null
-                toast("This phone has no file picker.")
+                toast(tr("This phone has no file picker."))
                 return GeckoResult.fromValue(prompt.dismiss())
             }
             return r
@@ -2360,7 +2507,7 @@ class MainActivity : Activity() {
             val copies = picked.mapNotNull { copyForPage(it) }
             runOnUiThread {
                 result.complete(if (copies.isEmpty()) prompt.dismiss() else prompt.confirm(this, copies.toTypedArray()))
-                if (copies.size < picked.size) toast("A file couldn't be opened.")
+                if (copies.size < picked.size) toast(tr("A file couldn't be opened."))
             }
         }.start()
     }
@@ -2467,7 +2614,7 @@ class MainActivity : Activity() {
             tab.underIsReply = false
             if (!policy.allowsPage(url)) {
                 // Same-document navigation can change the path without a new network request.
-                closePage(tab, url, policy.pageProblem(url) ?: "Not on the list.")
+                closePage(tab, url, policy.pageProblem(url) ?: tr("Not on the list."))
                 return
             }
             if (tab.restoringPicture?.let { it != url } == true || tab.checkedPicture?.let { it != url } == true) {
@@ -2480,7 +2627,9 @@ class MainActivity : Activity() {
             tab.stoppedUrl = null
             if (tab === current && tab.url != url) translation?.dismiss()
             tab.url = url
+            if (tab === current) closeProtectedQuestion(unless = ProtectedVideo.siteOf(url))
             tab.blocked = null
+            tab.pauseNoticeUntil = null
             tab.start = false
             tab.backedToStart = false
             documentReady(tab)
@@ -2512,7 +2661,7 @@ class MainActivity : Activity() {
     private fun queueScheduleCheck() {
         if (!scheduleQueued) {
             scheduleQueued = true
-            scheduleTimer.postDelayed(scheduleTick, 60_000L - Math.floorMod(ScheduleTime.read()?.toEpochMilli() ?: 0L, 60_000L))
+            scheduleTimer.postDelayed(scheduleTick, AccessTimers.nextCheck(settings, ScheduleTime.read()))
         }
     }
 
@@ -2576,12 +2725,12 @@ class MainActivity : Activity() {
      */
     private fun addressMenu(url: String, temporaryContext: String?, more: List<Pair<String, () -> Unit>> = emptyList()) {
         val actions = buildList<Pair<String, () -> Unit>> {
-            add("Open in new tab" to { openBehind(url, temporaryContext) })
-            if (temporaryContext == null && Ui.prefs(this@MainActivity).getBoolean(TEMPORARY_TABS_PREF, false)) add("Open in temporary tab" to {
+            add(tr("Open in new tab") to { openBehind(url, temporaryContext) })
+            if (temporaryContext == null && Ui.prefs(this@MainActivity).getBoolean(TEMPORARY_TABS_PREF, false)) add(tr("Open in temporary tab") to {
                 openBehind(url, tabs.firstNotNullOfOrNull { it.temporaryContext } ?: java.util.UUID.randomUUID().toString())
             })
-            add("Copy link" to { copyLink(url, clean = false) })
-            CleanLink.cleaner(url)?.let { add("Copy clean link" to { copyLink(it, clean = true) }) }
+            add(tr("Copy link") to { copyLink(url, clean = false) })
+            CleanLink.cleaner(url)?.let { add(tr("Copy clean link") to { copyLink(it, clean = true) }) }
             addAll(more)
         }
         val title = TextView(this).apply {
@@ -2622,10 +2771,10 @@ class MainActivity : Activity() {
         }
         val target = OtherApps.target(url)
         AlertDialog.Builder(this)
-            .setTitle("No app on this phone opens ${kind.things}")
+            .setTitle(tr("No app on this phone opens {0}", kind.things))
             .setMessage(target.ifEmpty { url })
             .setPositiveButton(kind.copy) { _, _ -> copyText(target.ifEmpty { url }) }
-            .setNegativeButton("Close", null)
+            .setNegativeButton(tr("Close"), null)
             .show()
     }
 
@@ -2633,7 +2782,7 @@ class MainActivity : Activity() {
     private fun otherAppMenu(url: String, kind: OtherApps.Kind) {
         val target = OtherApps.target(url).ifEmpty { url }
         val actions = listOf<Pair<String, () -> Unit>>(
-            "Open in ${kind.app}" to { openInOtherApp(url, kind) },
+            tr("Open in {0}", kind.app) to { openInOtherApp(url, kind) },
             kind.copy to { copyText(target) },
         )
         val title = TextView(this).apply {
@@ -2650,13 +2799,13 @@ class MainActivity : Activity() {
     }
 
     private fun copyText(text: String) {
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Copied", text))
-        if (Build.VERSION.SDK_INT < 33) toast("Copied.")   // Android 13 on shows its own
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(tr("Copied"), text))
+        if (Build.VERSION.SDK_INT < 33) toast(tr("Copied."))   // Android 13 on shows its own
     }
 
     private fun copyLink(url: String, clean: Boolean) {
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Link", url))
-        if (Build.VERSION.SDK_INT < 33) toast(if (clean) "Clean link copied." else "Link copied.")   // Android 13 on shows its own
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(tr("Link"), url))
+        if (Build.VERSION.SDK_INT < 33) toast(if (clean) tr("Clean link copied.") else tr("Link copied."))   // Android 13 on shows its own
     }
 
     /**
@@ -2692,8 +2841,8 @@ class MainActivity : Activity() {
         openedBehindButton.removeCallbacks(hideOpenedBehind)
         openedBehindTab = tab
         if (tab == null) { openedBehindButton.visibility = View.GONE; return }
-        val said = if (tab.temporary) "Opened in a temporary tab" else "Opened in a new tab"
-        val action = "Switch to it"
+        val said = if (tab.temporary) tr("Opened in a temporary tab") else tr("Opened in a new tab")
+        val action = tr("Switch to it")
         openedBehindButton.text = android.text.SpannableStringBuilder(said).append("  \u00b7  ").apply {
             append(action, android.text.style.ForegroundColorSpan(Ui.BLUE), android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
             setSpan(android.text.style.StyleSpan(Typeface.BOLD), length - action.length, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
@@ -2723,7 +2872,7 @@ class MainActivity : Activity() {
         temporaryContext: String? = null, desktop: Boolean = desktopDefault(), duplicate: Tab? = null,
     ) {
         if (runtime == null) { pendingLink = url; return }
-        if (tabs.size >= Store.MAX_TABS) { toast("Close a tab first (${Store.MAX_TABS} at most)."); return }
+        if (tabs.size >= Store.MAX_TABS) { toast(tr("Close a tab first ({0} at most).", Store.MAX_TABS)); return }
         val tab = makeTab(url, restored, temporaryContext, desktop = desktop)
         if (!tab.temporary) {
             groups.active?.members?.add(tab)
@@ -2747,7 +2896,7 @@ class MainActivity : Activity() {
         // A swipe can straddle the instant a site's hours end, before the next scheduled check.
         tab.url?.let { url -> policy.pageProblem(url)?.let { closePage(tab, url, it) } }
         if (current !== tab) historyPicker?.dismiss()
-        if (current != tab) { closeFind(); reader?.dismiss(); translation?.dismiss(); showOpenedBehind(null) }
+        if (current != tab) { closeFind(); reader?.dismiss(); translation?.dismiss(); closeProtectedQuestion(); showOpenedBehind(null) }
         // Restoring the first tab at startup can finish after the user has already started typing.
         if (current != null && address.hasFocus()) hideKeyboard()
         if (current != tab) {
@@ -2879,7 +3028,7 @@ class MainActivity : Activity() {
         val tab = current ?: return
         tab.pendingReader = null
         val session = tab.session ?: return
-        val url = searchableAddress(tab) ?: run { toast("Open a page and wait for it to load."); return }
+        val url = searchableAddress(tab) ?: run { toast(tr("Open a page and wait for it to load.")); return }
         val revision = tab.documentVersion
         reader?.dismiss()
         reader = ReaderView(this, session, tab.label, url, pagePorts) {
@@ -2935,17 +3084,17 @@ class MainActivity : Activity() {
         val group = tabs.firstNotNullOfOrNull { it.temporaryContext }
         android.widget.PopupMenu(this, tabOptions).apply {
             if (Ui.prefs(this@MainActivity).getBoolean(TEMPORARY_TABS_PREF, false)) {
-                menu.add("New temporary tab").setOnMenuItemClickListener {
+                menu.add(tr("New temporary tab")).setOnMenuItemClickListener {
                     newTemporaryTab()
                     true
                 }
             }
-            if (group != null) menu.add("End temporary session").setOnMenuItemClickListener {
+            if (group != null) menu.add(tr("End temporary session")).setOnMenuItemClickListener {
                 val count = tabs.count { it.temporaryContext == group }
-                val pages = if (count == 1) "1 temporary tab" else "$count temporary tabs"
-                AlertDialog.Builder(this@MainActivity).setTitle("End temporary session?")
-                    .setMessage("Close $pages and discard this session’s cookies and site data?")
-                    .setNegativeButton("Cancel", null).setPositiveButton("End session") { _, _ ->
+                val pages = if (count == 1) tr("1 temporary tab") else tr("{0} temporary tabs", count)
+                AlertDialog.Builder(this@MainActivity).setTitle(tr("End temporary session?"))
+                    .setMessage(tr("Close {0} and discard this session’s cookies and site data?", pages))
+                    .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("End session")) { _, _ ->
                         endTemporarySession(group)
                     }.show()
                 true
@@ -2977,7 +3126,7 @@ class MainActivity : Activity() {
         if (recentTabs.refresh(now, policy::allowsPage)) recentlyClosedDialog?.dismiss()
         val quick = recentTabs.quickUndo != null
         val showList = recentTabs.hasRecent
-        undoTabButton.text = if (quick) "Undo close tab" else "Recently closed"
+        undoTabButton.text = if (quick) tr("Undo close tab") else tr("Recently closed")
         undoTabButton.visibility = if (quick || showList) View.VISIBLE else View.GONE
         undoTabButton.isEnabled = tabs.size < Store.MAX_TABS || canUseBlankTab()
         if (quick) recentTabTimer.postDelayed(expireRecentTabs, recentTabs.undoUntil - now)
@@ -2988,10 +3137,10 @@ class MainActivity : Activity() {
         if (!list) recentTabs.quickUndo?.let { reopen(it); return }
         val choices = recentTabs.newestFirst
         if (choices.isEmpty()) return
-        recentlyClosedDialog = AlertDialog.Builder(this).setTitle("Recently closed")
+        recentlyClosedDialog = AlertDialog.Builder(this).setTitle(tr("Recently closed"))
             .setItems(choices.map { it.url }.toTypedArray()) { _, which -> reopen(choices[which]) }
-            .setNeutralButton("Clear list") { _, _ -> recentTabs.clear(); refreshUndo() }
-            .setNegativeButton("Cancel", null)
+            .setNeutralButton(tr("Clear list")) { _, _ -> recentTabs.clear(); refreshUndo() }
+            .setNegativeButton(tr("Cancel"), null)
             .setOnDismissListener { recentlyClosedDialog = null }
             .show()
     }
@@ -3009,14 +3158,15 @@ class MainActivity : Activity() {
     }
 
     /** Keep unloaded addresses, first loads still awaiting a response and pages closed until later. */
-    private fun savedAddress(tab: Tab): String? = tab.url ?: tab.restoreUrl ?: tab.requested ?:
-        tab.blockedUrl?.takeIf { !tab.unsafe && !tab.offerRetry && policy.keepClosedTab(it) }
+    private fun savedAddress(tab: Tab, rules: Policy = policy): String? = tab.url ?: tab.restoreUrl ?: tab.requested ?:
+        tab.blockedUrl?.takeIf { !tab.unsafe && !tab.offerRetry && (rules.keepClosedTab(it) || rules !== policy && rules.allowsPage(it)) }
 
-    private fun saveTabs() {
+    /** [rules]: the list the browser is about to restart with. ready() checks every saved address against it again. */
+    private fun saveTabs(rules: Policy = policy) {
         // Android can stop and recreate us while waiting for the clock or the engine guard.
         // Until ready() restores the tabs, an empty in-memory list must not replace saved tabs.
         if (runtime == null) return
-        val saved = tabs.filter { !it.temporary }.mapNotNull { tab -> savedAddress(tab)?.let { tab to it } }
+        val saved = tabs.filter { !it.temporary }.mapNotNull { tab -> savedAddress(tab, rules)?.let { tab to it } }
         val selected = if (current?.temporary == true) saved.maxByOrNull { it.first.lastViewed ?: 0L }?.first else current
         val ids = if (SavedPreviews.enabled(this)) saved.mapNotNull { it.first.previewId } else emptyList()
         store.saveTabs(saved.map { it.second }, saved.indexOfFirst { it.first === selected }, ids,
@@ -3039,7 +3189,7 @@ class MainActivity : Activity() {
         updateTaskPreview()
         val temporary = current?.temporary == true
         tabsButton.text = if (temporary) "◷ ${tabs.size}" else tabs.size.toString()
-        tabsButton.contentDescription = if (temporary) "Tabs, temporary tab" else "Tabs"
+        tabsButton.contentDescription = if (temporary) tr("Tabs, temporary tab") else tr("Tabs")
         drawLoadProgress()
         val tab = current ?: return
         // "Not on the list": the refused address, so it can be copied or corrected.
@@ -3113,7 +3263,7 @@ class MainActivity : Activity() {
 
     private fun pickGroups(tab: Tab) {
         if (tab !in tabs) return
-        if (tab.temporary) { toast("Temporary tabs stay outside groups."); return }
+        if (tab.temporary) { toast(tr("Temporary tabs stay outside groups.")); return }
         groupUi.pick(tab, tab.label)
     }
 
@@ -3142,7 +3292,7 @@ class MainActivity : Activity() {
         if (show) pageScroll.reset(current?.scrollY ?: 0)
         // A screen reader reads only the tab list while it covers the page, and says when it opens and closes.
         // Kept after it closes, so the screen reader can say that too.
-        if (Build.VERSION.SDK_INT >= 28 && show) tabSwitcher.accessibilityPaneTitle = "Tabs, ${tabs.size} open"
+        if (Build.VERSION.SDK_INT >= 28 && show) tabSwitcher.accessibilityPaneTitle = tr("Tabs, {0} open", tabs.size)
         tabSwitcher.visibility = if (show) View.VISIBLE else View.GONE
         updateYouTubeNotice()
         dailyTimeChanged()
@@ -3181,12 +3331,12 @@ class MainActivity : Activity() {
             }
         val tools = listOfNotNull(
             current?.takeIf { groups.contains(it) }?.let(::allowedTabAddress)?.let { url ->
-                tool("Duplicate tab", R.drawable.ic_duplicate, "Duplicate the current tab") {
+                tool(tr("Duplicate tab"), R.drawable.ic_duplicate, tr("Duplicate the current tab")) {
                     current?.let { newTab(url, temporaryContext = it.temporaryContext, desktop = it.desktop, duplicate = it) }
                 }
             },
             if (Ui.prefs(this).getBoolean(COPY_URLS_PREF, false) && groups.visible(tabs).any { !it.temporary && allowedTabAddress(it) != null })
-                tool("Copy URLs", R.drawable.ic_copy_urls, "Copy visible tabs' addresses as Markdown", ::copyUrls) else null,
+                tool(tr("Copy URLs"), R.drawable.ic_copy_urls, tr("Copy visible tabs' addresses as Markdown"), ::copyUrls) else null,
         )
         // Show the labels whenever they fit. At large text sizes the header itself can stack.
         val available = (tabSwitcher.width.takeIf { it > 0 } ?: resources.displayMetrics.widthPixels) - dp(36)
@@ -3233,7 +3383,7 @@ class MainActivity : Activity() {
     private fun tabGrip(tab: Tab, label: String, row: View): View {
         val grip = android.widget.ImageButton(this).apply {
             tag = tab
-            contentDescription = "Move $label"
+            contentDescription = tr("Move {0}", label)
             setImageResource(R.drawable.ic_drag_handle)
             setColorFilter(Ui.BLUE)
             setBackgroundResource(android.R.drawable.list_selector_background)
@@ -3241,12 +3391,12 @@ class MainActivity : Activity() {
                 val index = tabRows.indexOfFirst { it.tab == tab }
                 if (index < 0) return@setOnClickListener
                 val choices = buildList {
-                    if (index > 0) add("Move up" to index - 1)
-                    if (index < tabRows.lastIndex) add("Move down" to index + 1)
+                    if (index > 0) add(tr("Move up") to index - 1)
+                    if (index < tabRows.lastIndex) add(tr("Move down") to index + 1)
                 }
                 AlertDialog.Builder(this@MainActivity).setTitle(contentDescription)
                     .setItems(choices.map { it.first }.toTypedArray()) { _, which -> moveTab(tab, choices[which].second, true) }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton(tr("Cancel"), null).show()
             }
         }
         tabDrag.bind(grip, row) { to -> moveTab(tab, to, false) }
@@ -3262,13 +3412,13 @@ class MainActivity : Activity() {
         val filtered = groups.visible(tabs)
         if (filtered.size < 2) reorderingTabs = false
         reorderTabsButton.visibility = if (filtered.size >= 2) View.VISIBLE else View.GONE
-        reorderTabsButton.text = if (reorderingTabs) "Done" else "Reorder"
+        reorderTabsButton.text = if (reorderingTabs) tr("Done") else tr("Reorder")
         drawTabTools()
         val bottom = barPlacedBottom
         val ordered = filtered.inTabListOrder(bottom)
         val keep = SavedPreviews.enabled(this)
         val entries = ordered.map { tab ->
-            TabListEntry(tab, if (tab.temporary) "Temporary · ${tab.label}" else tab.label,
+            TabListEntry(tab, if (tab.temporary) tr("Temporary · {0}", tab.label) else tab.label,
                 if (tab.start) "" else tab.url?.let(AddressText::tabPreview).orEmpty(), tab == current,
                 tab.previewId?.takeIf { keep && tab.url != null && (tab.checkedPicture == tab.url ||
                     (tab.session == null && tab.restoringPicture == tab.url)) },
@@ -3282,7 +3432,7 @@ class MainActivity : Activity() {
         val offset = if (bottom) (oldHeight - tabList.height - tabList.scrollY).coerceAtLeast(0) else tabList.scrollY
         val column = column().apply { setPadding(dp(16), dp(6), dp(16), dp(6)) }
         if (entries.isEmpty()) column.addView(TextView(this).apply {
-            text = "No tabs in this group. Open a new tab or choose All to add an existing one."
+            text = tr("No tabs in this group. Open a new tab or choose All to add an existing one.")
             textSize = 15f
             setTextColor(Ui.GREY)
             setPadding(dp(12), dp(24), dp(12), dp(12))
@@ -3296,7 +3446,7 @@ class MainActivity : Activity() {
                 row.action(groupUi.badge(tab, label) { pickGroups(tab) })
             }
             val action = if (reorderingTabs) tabGrip(tab, label, row) else {
-                Ui.iconButton(this, R.drawable.ic_close, "Close $label") { closeTab(tab) }.apply {
+                Ui.iconButton(this, R.drawable.ic_close, tr("Close {0}", label)) { closeTab(tab) }.apply {
                     background = Ui.rowPress(this@MainActivity)
                     setColorFilter(Ui.GREY)
                 }
@@ -3305,7 +3455,7 @@ class MainActivity : Activity() {
             column.addView(row, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(3) })
             // A temporary tab is never pictured, but has its row, so the preview doesn't skip it.
             previewRows?.add(TabPreviews.Row(tab, row, row.actions, label,
-                if (tab.temporary) "No preview for temporary tabs" else "Preview unavailable",
+                if (tab.temporary) tr("No preview for temporary tabs") else tr("Preview unavailable"),
                 if (tab.temporary) "" else address, entry.savedId))
         }
         tabList.removeAllViews()
@@ -3336,8 +3486,8 @@ class MainActivity : Activity() {
             "- [$title](<$address>)"
         }
         if (links.isEmpty()) return
-        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText("Open tabs", links.joinToString("\n")))
-        toast("Copied URLs")
+        getSystemService(ClipboardManager::class.java)?.setPrimaryClip(ClipData.newPlainText(tr("Open tabs"), links.joinToString("\n")))
+        toast(tr("Copied URLs"))
     }
 
     private fun updateTabPreviewSetting() {
@@ -3502,22 +3652,22 @@ class MainActivity : Activity() {
 
     private fun drawBookmarks(column: LinearLayout, order: StartOrder, usage: Usage, first: Boolean, jumpToBookmarks: Boolean) {
         val shown = order.sort(bookmarks.filter { policy.allowsPage(it.url) }, usage, { Usage.bookmark(it) }, { it.title })
-        val bookmarksHeading = sectionHeading(Ui.endOfLine(this, sectionTitle("Bookmarks", R.drawable.ic_bookmarks), bookmarkButton("Add bookmark", ::addBookmark),
+        val bookmarksHeading = sectionHeading(Ui.endOfLine(this, sectionTitle(tr("Bookmarks"), R.drawable.ic_bookmarks), bookmarkButton(tr("Add bookmark"), ::addBookmark),
             maxEndFraction = .52f), first)
         column.addView(bookmarksHeading)
         if (jumpToBookmarks) startList.post { startList.smoothScrollTo(0, bookmarksHeading.top) }
-        if (shown.isEmpty()) column.addView(small("No bookmarks yet."))
+        if (shown.isEmpty()) column.addView(small(tr("No bookmarks yet.")))
         for (b in shown) {
             val remove = { toggleBookmark(b.url, b.title); drawStartPage() }
-            val more = listOf("Rename" to { renameBookmark(b) }, "Remove bookmark" to remove)
+            val more = listOf(tr("Rename") to { renameBookmark(b) }, tr("Remove bookmark") to remove)
             column.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(twoLines(b.title, b.url, { addressMenu(b.url, current?.temporaryContext, more) }) { openHere(b.url) },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
                 // Rename and Remove alike: the same outline, so removing draws no more notice than renaming.
-                addView(Ui.iconButton(this@MainActivity, R.drawable.ic_rename, "Rename bookmark ${b.title}", Ui.PAPER) { renameBookmark(b) },
+                addView(Ui.iconButton(this@MainActivity, R.drawable.ic_rename, tr("Rename bookmark {0}", b.title), Ui.PAPER) { renameBookmark(b) },
                     LinearLayout.LayoutParams(dp(48), WRAP_CONTENT).apply { marginStart = dp(6) })
-                addView(Ui.iconButton(this@MainActivity, R.drawable.ic_close, "Remove bookmark ${b.title}", Ui.PAPER) { remove() },
+                addView(Ui.iconButton(this@MainActivity, R.drawable.ic_close, tr("Remove bookmark {0}", b.title), Ui.PAPER) { remove() },
                     LinearLayout.LayoutParams(dp(48), WRAP_CONTENT).apply { marginStart = dp(8) })
             }, rowParams(end = false))
         }
@@ -3529,18 +3679,25 @@ class MainActivity : Activity() {
      */
     private fun drawChosenSites(column: LinearLayout, order: StartOrder, usage: Usage, first: Boolean) {
         val title = when {
-            waiting -> "Open now: the starting list"
-            settings.usesStartingSites() -> "Starting sites"
-            else -> "Sites you chose"
+            waiting -> tr("Open now: the starting list")
+            settings.usesStartingSites() && settings.allowUntil.isEmpty() -> tr("Starting sites")
+            else -> tr("Sites you chose")
         }
         val folded = Ui.prefs(this).getBoolean(SITES_FOLDED, false)
-        val places = settings.sites.filterNot { settings.explicitlyBlocks(Request.Site(it)) }.map { e ->
-            Triple(Usage.site(e), e.host, "https://${e.host}/") to listOfNotNull(
-                "and its subdomains".takeIf { e.subdomains }, settings.hours[Settings.show(e)]).joinToString(" · ")
-        } + settings.pages.filterNot { settings.explicitlyBlocks(Request.Page(it)) }.map { p ->
-            Triple(Usage.page(p), p.host, p.url) to listOfNotNull("only " + p.shown, settings.hours[p.url]).joinToString(" · ")
+        val timedPlaces = settings.allowUntil.mapNotNull { (request, end) ->
+            val url = request.reviewUrl ?: return@mapNotNull null
+            if (ScheduleTime.read()?.let { it < end } != true || !policy.allowsPage(url)) return@mapNotNull null
+            val scope = request.note.takeIf { it.isNotEmpty() }?.plus(" · ").orEmpty()
+            Triple(request.encode(), request.name, url) to
+                (scope + tr("Until ") + Ui.openingTime(this, end.atZone(ScheduleTime.zone).toLocalDateTime()))
         }
-        val count = if (places.size == 1) "1 site" else "${places.size} sites"
+        val places = timedPlaces + settings.sites.filterNot { settings.explicitlyBlocks(Request.Site(it)) }.map { e ->
+            Triple(Usage.site(e), e.host, "https://${e.host}/") to listOfNotNull(
+                tr("and its subdomains").takeIf { e.subdomains }, settings.hours[Settings.show(e)]).joinToString(" · ")
+        } + settings.pages.filterNot { settings.explicitlyBlocks(Request.Page(it)) }.map { p ->
+            Triple(Usage.page(p), p.host, p.url) to listOfNotNull(tr("only {0}", p.shown), settings.hours[p.url]).joinToString(" · ")
+        }
+        val count = if (places.size == 1) tr("1 site") else tr("{0} sites", places.size)
         // The heading and the order on the left, tapped to fold or open; Reorder at the end.
         val head = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
@@ -3566,20 +3723,20 @@ class MainActivity : Activity() {
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
             if (!folded) addView(small(order.label + ".").apply { setPaddingRelative(dp(32), 0, 0, 0) })
             contentDescription = "$title, $count"
-            if (Build.VERSION.SDK_INT >= 30) stateDescription = if (folded) "Folded" else "Open"
+            if (Build.VERSION.SDK_INT >= 30) stateDescription = if (folded) tr("Folded") else tr("Open")
             setOnClickListener {
                 Ui.prefs(this@MainActivity).edit().putBoolean(SITES_FOLDED, !folded).apply()
                 drawStartPage()
             }
         }
-        val line = if (folded) head else Ui.endOfLine(this, head, bookmarkButton("Reorder", ::chooseStartOrder).apply {
+        val line = if (folded) head else Ui.endOfLine(this, head, bookmarkButton(tr("Reorder"), ::chooseStartOrder).apply {
             Ui.leadingIcon(this@MainActivity, this, R.drawable.ic_reorder, Ui.BLUE)
             compoundDrawablePadding = dp(6)
-            contentDescription = "Reorder bookmarks and sites, now ${order.label.lowercase()}"
+            contentDescription = tr("Reorder bookmarks and sites, now {0}", order.label.lowercase())
         }, maxEndFraction = .52f)
         column.addView(sectionHeading(line, first, ROW_BLEED), rowParams(end = false))
         if (folded) return
-        if (places.isEmpty()) column.addView(small("None yet. Open Settings › Allowlist to ask for a site."))
+        if (places.isEmpty()) column.addView(small(tr("None yet. Open Settings › Allowlist to ask for a site.")))
         val sortedPlaces = order.sort(places, usage, { it.first.first }, { it.first.second + it.first.third },
             settings.recentAllowed, listKey = { it.first.first.substringAfter(' ') })
         for ((place, note) in sortedPlaces) {
@@ -3594,18 +3751,18 @@ class MainActivity : Activity() {
      * general access, sites opened then too; with Allowlist only, just the list's.
      */
     private fun drawFrequent(column: LinearLayout, first: Boolean) {
-        column.addView(sectionHeading(sectionTitle("Frequent", R.drawable.ic_frequent), first))
+        column.addView(sectionHeading(sectionTitle(tr("Frequent"), R.drawable.ic_frequent), first))
         val prefs = Ui.prefs(this)
         if (!prefs.getBoolean("save-history", false)) {
-            column.addView(small("To see sites you visit often, turn on Save browsing history in ⋮ › History."))
+            column.addView(small(tr("To see sites you visit often, turn on Save browsing history in ⋮ › History.")))
             return
         }
         val items = store.frequent().top(java.time.LocalDate.now().toEpochDay()) { policy.allowsPage(it) }
         val undo = frequentUndo?.takeIf { (host, _) -> items.none { it.host == host } }
-        if (items.isEmpty() && undo == null) column.addView(small("The sites you come back to show here."))
+        if (items.isEmpty() && undo == null) column.addView(small(tr("The sites you come back to show here.")))
         items.forEachIndexed { i, item ->
             if (undo != null && undo.second == i) column.addView(frequentUndoLine(undo.first))
-            val remove = "Remove from Frequent" to {
+            val remove = tr("Remove from Frequent") to {
                 store.updateFrequent { it.hide(item.host) }
                 frequentUndo = item.host to i
                 drawStartPage()
@@ -3621,42 +3778,41 @@ class MainActivity : Activity() {
 
     /** Where the removed site was: that it's gone, and Undo. */
     private fun frequentUndoLine(host: String) = Ui.endOfLine(this,
-        small("$host won't show here until history is cleared.").apply { setPadding(0, dp(8), 0, dp(8)) },
-        bookmarkButton("Undo") {
+        small(tr("{0} won't show here until history is cleared.", host)).apply { setPadding(0, dp(8), 0, dp(8)) },
+        bookmarkButton(tr("Undo")) {
             store.updateFrequent { it.unhide(host) }
             frequentUndo = null
             drawStartPage()
         }.apply {
             setCompoundDrawablesRelative(null, null, null, null)
-            contentDescription = "Undo: show $host in Frequent again"
+            contentDescription = tr("Undo: show {0} in Frequent again", host)
         },
         maxEndFraction = .4f).apply { accessibilityLiveRegion = View.ACCESSIBILITY_LIVE_REGION_POLITE }
 
     /** Reorder on the new-tab page: one order for bookmarks and the sites chosen, remembered. */
     private fun chooseStartOrder() {
         val now = StartOrder.of(Ui.prefs(this).getString(StartOrder.PREF, null))
-        AlertDialog.Builder(this).setTitle("Order bookmarks and sites")
+        AlertDialog.Builder(this).setTitle(tr("Order bookmarks and sites"))
             .setSingleChoiceItems(StartOrder.entries.map { it.label }.toTypedArray(), now.ordinal) { dialog, which ->
                 Ui.prefs(this).edit().putString(StartOrder.PREF, StartOrder.entries[which].pref).apply()
                 dialog.dismiss()
                 if (startPage.visibility == View.VISIBLE) drawStartPage()
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton(tr("Cancel"), null).show()
     }
 
     /** The first 48 hours: when the list opens, in one sentence, with the reasons it can take longer folded. */
     private fun drawWaiting(column: LinearLayout) {
         val left = Waiting.left(counter?.left ?: Waiting.MILLIS)
-        column.addView(heading(if (counter?.afterReset == true) Reminders.RESET_TITLE else "The first ${Waiting.HOURS} hours"))
+        column.addView(heading(if (counter?.afterReset == true) Reminders.RESET_TITLE else tr("The first {0} hours", Waiting.HOURS)))
         if (counter?.afterReset == true) column.addView(body(Reminders.RESET_HELP))
         column.addView(body(
-            if (counter?.afterReset == true) "Sites you approve can open after the wait. Time left: $left."
-            else if (store.pending() != null) "Your list opens in $left. Until then, only the starting list below opens."
-            else "Set up the list under ⋮ › Settings. It opens when the first ${Waiting.HOURS} hours are up, in $left. " +
-                "Until then, only the starting list below opens."
+            if (counter?.afterReset == true) tr("Sites you approve can open after the wait. Time left: {0}.", left)
+            else if (store.pending() != null) tr("Your list opens in {0}. Until then, only the starting list below opens.", left)
+            else tr("Set up the list under ⋮ › Settings. It opens when the first {0} hours are up, in {1}. Until then, only the starting list below opens.", Waiting.HOURS, left)
         ))
         column.addView(small(Reminders.LONGER_SHORT).apply { setPadding(0, dp(10), 0, 0) })
-        column.addView(Ui.foldText(this, "Why it can take longer", Reminders.LONGER))
-        column.addView(Ui.foldText(this, "Why there's a wait", Reminders.wait(afterReset = counter?.afterReset == true)))
+        column.addView(Ui.foldText(this, tr("Why it can take longer"), Reminders.LONGER))
+        column.addView(Ui.foldText(this, tr("Why there's a wait"), Reminders.wait(afterReset = counter?.afterReset == true)))
     }
 
     /**
@@ -3688,7 +3844,7 @@ class MainActivity : Activity() {
     private fun go(input: String) {
         if (input.isBlank()) { hideKeyboard(); return }
         val search = AddressSearch.from(Ui.prefs(this).getString(AddressSearch.PREF, null))
-        val listed = Allowlist.parseAddress(input)?.let { settings.listsAddress(it.url) } == true
+        val listed = Allowlist.parseAddress(input)?.let { policy.listedNow(it.url) } == true
         openHere(search.destination(input, policy.generalAccessOpen() && !listed))
     }
 
@@ -3743,7 +3899,7 @@ class MainActivity : Activity() {
         tab.session?.let { takeBackVideo(it) }   // a new address for a tab playing in the small window
         val a = Allowlist.parseAddress(input).let { a -> a?.url?.let { betterAddress(tab, it) }?.let(Allowlist::parseAddress) ?: a }
         when {
-            a == null -> block(tab, input, "That isn't a web address.")
+            a == null -> block(tab, input, tr("That isn't a web address."))
             !isOpen() -> showStartPage(true)
             !policy.allowsPage(a.url) -> block(tab, shortly(a.url), url = a.url)
             else -> {
@@ -3767,7 +3923,7 @@ class MainActivity : Activity() {
      * [unsafe]: Safe Browsing stopped it, so there's nothing to ask for; Google's advisory link instead.
      */
     private fun block(
-        tab: Tab, what: String, why: String = "Not on the list.", url: String? = null, unsafe: Boolean = false,
+        tab: Tab, what: String, why: String = tr("Not on the list."), url: String? = null, unsafe: Boolean = false,
         retry: Boolean = false,
     ) = runOnUiThread {
         forgetTabPreview(tab)
@@ -3777,6 +3933,8 @@ class MainActivity : Activity() {
         val problem = url?.takeIf { !unsafe }?.let(policy::pageProblem)
         val reason = problem ?: why
         tab.offerRetry = retry && !unsafe && problem == null
+        tab.pauseNoticeUntil = url?.takeIf { problem != null }?.let(policy::temporaryBlockEnd)
+        if (tab.pauseNoticeUntil != null) queueScheduleCheck()
         val opening = url?.takeIf { !unsafe }?.let(policy::nextOpening)?.let { Ui.nextOpening(this, it) }
         tab.blocked = listOfNotNull(reason.takeIf(String::isNotEmpty), opening, what).joinToString("\n\n")
         if (tab.blockedUrl != url) tab.askNote = ""
@@ -3789,6 +3947,7 @@ class MainActivity : Activity() {
         if (tab == current) {
             historyPicker?.dismiss()
             translation?.dismiss()
+            closeProtectedQuestion()
             closeFind()
             drawLoadProgress()
             startPage.visibility = View.GONE
@@ -3818,20 +3977,34 @@ class MainActivity : Activity() {
                 else -> null
             }
             if (review == null) {
-                toast(if (waiting) "Already saved. The initial wait still applies." else "Already allowed under the current rules.")
+                toast(if (waiting) tr("Already saved. The initial wait still applies.") else tr("Already allowed under the current rules."))
                 return
             }
             AlertDialog.Builder(this).setTitle(review.label)
-                .setMessage("Adding this address won’t lift the current restriction. You can review the rule with the PIN.")
-                .setPositiveButton("Review with PIN") { _, _ -> whileCurrent { openSettings(review) } }
-                .setNegativeButton("Cancel", null).show()
+                .setMessage(tr("Adding this address won’t lift the current restriction. You can review the rule with the PIN."))
+                .setPositiveButton(tr("Review with PIN")) { _, _ -> whileCurrent {
+                    if (review == SettingsActivity.Screen.RULES) openSettings(review, filesFor = "")
+                    else openSettings(review)
+                } }
+                .setNegativeButton(tr("Cancel"), null).show()
             return
         }
         fun select(index: Int) = whileCurrent { openSettings(SettingsActivity.Screen.ALLOW, choices[index].target) }
         if (choices.size == 1) select(0)
-        else AlertDialog.Builder(this).setTitle("Allow with PIN")
+        else AlertDialog.Builder(this).setTitle(tr("Choose what to approve"))
             .setItems(choices.map { it.label + "\n" + if (it.target is Request.Page) it.target.listKey else it.target.name }.toTypedArray()) { _, i -> select(i) }
-            .setNegativeButton("Cancel", null).show()
+            .setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun allowActionLabel(url: String): String {
+        val choices = settings.allowChoices(url, policy)
+        val paired = ApprovalCodes(this).enabled
+        return when {
+            choices.any { it.resume != null && !it.unblock } ->
+                if (paired) tr("End pause with PIN or code") else tr("End pause with PIN")
+            paired && !waiting && choices.any { it.canSetTimer } -> tr("Allow with PIN or timer code")
+            else -> tr("Allow with PIN")
+        }
     }
 
     /** A PIN can make one change now. Asking instead leaves a request for later. */
@@ -3853,7 +4026,7 @@ class MainActivity : Activity() {
         val url = tab.blockedUrl
         if (tab.blocked != null && tab.offerRetry && url != null) {
             askBox.visibility = View.VISIBLE
-            askBox.addView(Ui.button(this, "Try again") {
+            askBox.addView(Ui.button(this, tr("Try again")) {
                 if (tab !== current || !tab.offerRetry || tab.blockedUrl != url) return@button
                 tab.offerRetry = false
                 tab.blocked = null
@@ -3869,17 +4042,17 @@ class MainActivity : Activity() {
         if (!policy.allowsPage(url)) {
             fun stillBlocked() = started && !isFinishing && !isDestroyed && current === tab && tab.blockedUrl == url &&
                 tab.blocked != null && !tab.unsafe && !tab.offerRetry && !policy.allowsPage(url)
-            askBox.addView(Ui.button(this, "Allow with PIN") {
+            askBox.addView(Ui.button(this, allowActionLabel(url)) {
                 if (stillBlocked()) offerAllow(url) { run -> if (stillBlocked()) run() }
             }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { topMargin = dp(16) })
         }
-        if (policy.restriction(url) != null || settings.listsAddress(url)) return
+        if (policy.restriction(url) != null || policy.listedNow(url)) return
         val page = Request.pageOf(url)
         val site = Request.siteOf(url)
         val asked = store.requests()
         askBox.addView(TextView(this).apply {
             text = Ui.menuReference(this@MainActivity,
-                "Check your requests in ⋮ › Settings › Allowlist › Ask for a site.",
+                tr("Check your requests in ⋮ › Settings › Allowlist › Ask for a site."),
                 15f, Ui.GREY)
             textSize = 15f; setTextColor(Ui.GREY); setPadding(0, dp(28), 0, dp(8))
         })
@@ -3888,11 +4061,11 @@ class MainActivity : Activity() {
             askBox.addView(LinearLayout(this).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 setPadding(0, dp(6), 0, dp(6))
-                addView(Ui.button(this@MainActivity, if (done) "Asked ✓" else label) { ask(tab, r) }.apply {
+                addView(Ui.button(this@MainActivity, if (done) tr("Asked ✓") else label) { ask(tab, r) }.apply {
                     background = Ui.rounded(this@MainActivity, Ui.PAPER, stroke = color)
                     setTextColor(color); setTypeface(typeface, Typeface.BOLD)
                     minWidth = dp(124); isEnabled = !done; alpha = if (done) .6f else 1f
-                    contentDescription = if (done) "$label: already asked" else "$label: $what"
+                    contentDescription = if (done) tr("{0}: already asked", label) else "$label: $what"
                 })
                 addView(TextView(this@MainActivity).apply { text = what; textSize = 15f; setTextColor(Ui.INK) },
                     LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginStart = dp(12) })
@@ -3900,11 +4073,11 @@ class MainActivity : Activity() {
         }
         // Narrowest first. The host has its own button only when the whole site is wider
         // (read.csbible.com within csbible.com); otherwise the host is the site.
-        if (page != null) line("Ask for page", page, "Only this page: ${page.page.host}${page.page.shown}", Ui.GREEN)
+        if (page != null) line(tr("Ask for page"), page, tr("Only this page: {0}{1}", page.page.host, page.page.shown), Ui.GREEN)
         if (site != null) {
-            line("Ask for host", host, "All of ${host.entry.host} and its subdomains", Ui.BLUE)
-            line("Ask for site", site, "All of ${site.entry.host} and its subdomains", Ui.BLUE)
-        } else line("Ask for site", host, "All of ${host.entry.host} and its subdomains", Ui.BLUE)
+            line(tr("Ask for host"), host, tr("All of {0} and its subdomains", host.entry.host), Ui.BLUE)
+            line(tr("Ask for site"), site, tr("All of {0} and its subdomains", site.entry.host), Ui.BLUE)
+        } else line(tr("Ask for site"), host, tr("All of {0} and its subdomains", host.entry.host), Ui.BLUE)
         if (tab.askNote.isNotEmpty()) askBox.addView(TextView(this).apply {
             text = tab.askNote; textSize = 15f; setTextColor(Ui.INK); setPadding(0, dp(10), 0, 0)
         })
@@ -3915,7 +4088,7 @@ class MainActivity : Activity() {
         fun prompt(title: String) {
             if (isFinishing || isDestroyed || current !== tab || tab.blockedUrl != target) return
             RequestForm.show(this, store, r, title) { issue ->
-                tab.askNote = issue ?: "Requested ${r.name}. See Allowlist › Ask for a site."
+                tab.askNote = issue ?: tr("Requested {0}. See Allowlist › Ask for a site.", r.name)
                 if (tab == current) drawAsk(tab)
             }
         }
@@ -4017,8 +4190,8 @@ class MainActivity : Activity() {
         if (entries.isEmpty()) return
         if (address.hasFocus()) hideKeyboard()
         val dialog = AlertDialog.Builder(this)
-            .setTitle(if (forward) "Later pages" else "Earlier pages")
-            .setNegativeButton("Cancel", null).create()
+            .setTitle(if (forward) tr("Later pages") else tr("Earlier pages"))
+            .setNegativeButton(tr("Cancel"), null).create()
         fun available(row: TabHistory.Entry) = tab === current && tab.session === session &&
             tab.blocked == null && isOpen() && tab.history?.current == history.current &&
             tab.history?.canJump(row, policy) == true
@@ -4213,7 +4386,7 @@ class MainActivity : Activity() {
         if (inUse && FullScreenVideo.lent != null) windowBlack(false)
         if (!isLent(current)) return
         startPage.visibility = View.GONE
-        showNotice("Playing in the small window.")
+        showNotice(tr("Playing in the small window."))
         videoAwayTap { current?.takeIf(::isLent)?.session?.let { takeBackVideo(it) } }
     }
 
@@ -4378,7 +4551,7 @@ class MainActivity : Activity() {
                 override fun onInitializeAccessibilityNodeInfo(host: View, info: android.view.accessibility.AccessibilityNodeInfo) {
                     super.onInitializeAccessibilityNodeInfo(host, info)
                     info.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(
-                        android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, "More options"))
+                        android.view.accessibility.AccessibilityNodeInfo.ACTION_LONG_CLICK, tr("More options")))
                 }
             }
         }
@@ -4416,6 +4589,7 @@ class MainActivity : Activity() {
     }
 
     override fun onStop() {
+        closeProtectedQuestion()
         translation?.dismiss()
         translation = null
         super.onStop()

@@ -219,29 +219,10 @@ class Pages(entries: Collection<Page>) {
             "youtube.com" to listOf(YOUTUBE_VIDEO),
         )
 
-        /**
-         * Paths on other hosts that a site's pages run, allowed as parts only, never as pages, and not
-         * the rest of those hosts. YouTube's player loads Google's check that a person, not a program,
-         * is watching from www.google.com/js/th/; refused, it stopped each video after about a minute
-         * with "Something went wrong. Refresh or try again later." Its buttons' icons (play, full
-         * screen, a pop-up's close) come from Google's icon service and YouTube's image folder on
-         * gstatic.com; refused, the buttons were there but blank. A video embedded in another site makes
-         * that check at jnn-pa.googleapis.com instead; refused, it stopped after 45 seconds.
-         */
-        private val COMPANION_PAGES = mapOf(
-            "youtube.com" to listOf(
-                Page("www.google.com", "/js/th"),
-                Page("jnn-pa.googleapis.com", "/\$rpc/google.internal.waa.v1.Waa"),
-                Page("fonts.gstatic.com", "/s/i"),
-                Page("www.gstatic.com", "/youtube/img"),
-            ),
-        )
-
-        /** The companion paths for a page on [host] (empty for most sites). */
+        /** Original YouTube player paths, used by lists predating the Admin checklist. */
         fun companionPagesOf(host: String): List<Page> =
-            COMPANION_PAGES.filterKeys { host == it || host.endsWith(".$it") }.values.flatten()
+            if (YouTubeFile.onYouTube(host)) YouTubeFile.original.mapNotNull { it.path } else emptyList()
 
-        /** The companion paths for whole sites on the list. */
         fun companionPagesOfSites(sites: Collection<Allowlist.Entry>): List<Page> =
             sites.flatMap { companionPagesOf(it.host) }.distinct()
 

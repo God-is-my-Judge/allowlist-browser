@@ -37,6 +37,7 @@ import com.example.allowlistbrowser.Allowlist.Entry
 import org.mozilla.geckoview.StorageController
 import java.io.IOException
 import java.time.DayOfWeek
+import java.time.LocalDate
 import java.time.LocalTime
 import java.time.ZonedDateTime
 import java.time.format.TextStyle
@@ -56,14 +57,20 @@ import kotlin.concurrent.thread
  * Screenshots and the recent-apps preview are blocked while it's open (phone builds).
  */
 class SettingsActivity : Activity() {
+    override fun attachBaseContext(base: android.content.Context) {
+        super.attachBaseContext(Languages.attach(base))
+    }
 
-    internal enum class Screen(val label: String, val admin: Boolean = false) {
+
+    internal enum class Screen(private val originalLabel: String, val admin: Boolean = false) {
         HOME("Settings"), ALLOWLIST("Allowlist"), BLOCK_LIST("Block list"), ASK("Ask for a site"),
         BROWSER("Browser"), COPIES("Backup"), ADMIN("Admin"),
         MODE("Browser mode", admin = true), REQUESTS("Requests", admin = true), GROUPS("Time groups", admin = true),
         RULES("Site rules", admin = true), PIN("PIN", admin = true),
         ABOUT("About and licences"), HISTORY("History"), DOWNLOADS("Downloads"),
-        REVIEW("Since last Admin login"), ALLOW("Allow with PIN");
+        REVIEW("Since last Admin login"), ALLOW("Approve access");
+
+        val label get() = tr(originalLabel)
 
         val isAdminPage get() = this == ADMIN || this == REVIEW || this == ALLOW || admin
         val hasAdminControls get() = when (this) {
@@ -83,6 +90,8 @@ class SettingsActivity : Activity() {
     private val adminDialogs = java.util.Collections.newSetFromMap(java.util.WeakHashMap<Dialog, Boolean>())
     private var drawing = false
     private var unlocked = false
+    // Retain only the duration through a wrong PIN or rotation. Never retain the PIN.
+    private var quickMinutes: Int? = null
     private var checkingPin = false
     private val approval by lazy { ApprovalCodes(this) }
     private var setupSecret: ByteArray? = null
@@ -123,10 +132,15 @@ class SettingsActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         Ui.useTheme(this)
         super.onCreate(savedInstanceState)
+        quickMinutes = savedInstanceState?.getInt("quick-minutes")?.takeIf { it > 0 }
         // No screenshots or recent-apps preview of the PIN and list (test builds allow them).
         if (applicationInfo.flags and android.content.pm.ApplicationInfo.FLAG_DEBUGGABLE == 0) {
             window.setFlags(WindowManager.LayoutParams.FLAG_SECURE, WindowManager.LayoutParams.FLAG_SECURE)
         }
+        // Another app's floating window can't cover what the partner approves, or sit over the PIN.
+        // Android hides them only while Settings is on screen. Before Android 12 there is no such
+        // switch, and ignoring covered taps would lock out anyone using a screen dimmer.
+        if (Build.VERSION.SDK_INT >= 31) window.setHideOverlayWindows(true)
         BrowserClock.initialize(this)
         store = Store(filesDir)
         if (!BuildConfig.WAIT_ON_FRESH_INSTALL) {
@@ -188,7 +202,7 @@ class SettingsActivity : Activity() {
         scroll.setOnScrollChangeListener { _, _, y, _, _ ->
             backLine.visibility = if (y > 0 && backBar.visibility == View.VISIBLE) View.VISIBLE else View.INVISIBLE
         }
-        done = Ui.button(this, if (screen == Screen.ALLOW) "Cancel" else "Done", strong = true) { finish() }
+        done = Ui.button(this, if (screen == Screen.ALLOW) tr("Cancel") else tr("Done"), strong = true) { finish() }
         val page = LinearLayout(this).apply {
             orientation = LinearLayout.VERTICAL
             addView(backBar, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
@@ -223,6 +237,7 @@ class SettingsActivity : Activity() {
     override fun onSaveInstanceState(outState: Bundle) {
         super.onSaveInstanceState(outState)
         outState.putInt("screen", screen.ordinal)
+        quickMinutes?.let { outState.putInt("quick-minutes", it) }
         outState.putString("browser-page", browserPage?.name)
         outState.putInt("browser-scroll", browserScroll)
         outState.putInt("pin-return", pinReturn.ordinal)
@@ -376,7 +391,7 @@ class SettingsActivity : Activity() {
         if (activeSearch != null) return
         searchVisit = null
         val input = EditText(this).apply {
-            hint = "Search settings"
+            hint = tr("Search settings")
             isSingleLine = true
             imeOptions = EditorInfo.IME_ACTION_SEARCH or EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING
             setTextColor(Ui.INK)
@@ -392,7 +407,7 @@ class SettingsActivity : Activity() {
             override fun getView(index: Int, old: View?, parent: ViewGroup): View {
                 val item = matches[index]
                 val path = listOfNotNull(item.screen.label, item.page?.label?.takeUnless { it == item.name },
-                    "PIN required".takeIf { item.screen.admin && !unlocked },
+                    tr("PIN required").takeIf { item.screen.admin && !unlocked },
                     item.hint.takeIf(String::isNotEmpty)).joinToString(" · ")
                 return (old as? Destination ?: Destination()).apply {
                     // The dialog may have measured a recycled row before the list reached its final width.
@@ -402,7 +417,7 @@ class SettingsActivity : Activity() {
                 }
             }
         }
-        val noMatches = empty("No matching settings.")
+        val noMatches = empty(tr("No matching settings."))
         val list = ListView(this).apply {
             divider = android.graphics.drawable.ColorDrawable(android.graphics.Color.TRANSPARENT)
             dividerHeight = dp(8)
@@ -414,7 +429,7 @@ class SettingsActivity : Activity() {
             addView(input)
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
             addView(noMatches, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        }).setNegativeButton("Cancel", null).create()
+        }).setNegativeButton(tr("Cancel"), null).create()
         val search = SearchDialog(dialog, input, list)
         activeSearch = search
         dialog.setOnDismissListener { if (activeSearch === search) activeSearch = null }
@@ -457,7 +472,8 @@ class SettingsActivity : Activity() {
         val saved = list ?: Settings.starter
         // Don't make a fallback time request just to view ordinary browser preferences.
         val needsTime = saved.hasSchedules() || screen == Screen.GROUPS || screen == Screen.PIN ||
-            screen == Screen.ALLOWLIST || screen == Screen.BLOCK_LIST || screen == Screen.ASK && approval.enabled
+            screen == Screen.ALLOWLIST || screen == Screen.BLOCK_LIST || screen == Screen.ALLOW ||
+            screen == Screen.REQUESTS || screen == Screen.ASK && approval.enabled
         if (needsTime && ScheduleTime.read() == null) BrowserClock.ensure(this) {
             if (!isFinishing && !isDestroyed && ScheduleTime.read() != null && screen == Screen.GROUPS) {
                 scroll.post { if (!isFinishing && !isDestroyed && screen == Screen.GROUPS) draw() }
@@ -484,13 +500,13 @@ class SettingsActivity : Activity() {
                     R.string.block_list_back to R.string.block_list_back_description
                 else -> R.string.settings_back to R.string.settings_back_description
             }
-            setText(label)
-            contentDescription = getString(description)
+            text = uiString(label)
+            contentDescription = uiString(description)
         }
         views += if (screen != Screen.HOME) title(browserPage?.label ?: screen.label) else LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(title(screen.label), LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-            addView(Ui.iconButton(this@SettingsActivity, R.drawable.ic_find, "Search settings") {
+            addView(Ui.iconButton(this@SettingsActivity, R.drawable.ic_find, tr("Search settings")) {
                 if (fromSearch) goBack() else searchSettings()
             }, LinearLayout.LayoutParams(dp(48), dp(48)))
         }
@@ -507,8 +523,8 @@ class SettingsActivity : Activity() {
             Screen.ABOUT -> aboutSection()
             Screen.ADMIN -> if (unlocked) adminSection(saved) else lockedSection()
             Screen.ALLOW -> {
-                val action = QuickAllow.decode(intent.getStringExtra(ALLOW_ENTRY))?.let(saved::quickAllow)
-                if (action == null) empty("The entry or its rules have changed. Check the address again.")
+                val action = pinChange(saved)
+                if (action == null) empty(tr("The entry or its rules have changed. Check the address again."))
                 else lockedSection(action)
             }
             Screen.MODE -> modeSection(saved)
@@ -520,8 +536,8 @@ class SettingsActivity : Activity() {
             Screen.DOWNLOADS -> downloadsSection()
             Screen.REVIEW -> reviewPage(saved)
         }
-        if (screen == Screen.HOME) views += settingsVerse()
-        if (screen == Screen.BLOCK_LIST) views += settingsVerse(Verse("John 15:9", "Remain in my love."))
+        if (screen == Screen.HOME) views += settingsVerse(Languages.card(34) ?: Verse("Psalm 16:1", "Protect me, God, for I take refuge in you."))
+        if (screen == Screen.BLOCK_LIST) views += settingsVerse(Languages.card(45) ?: Verse("John 15:9", "Remain in my love."))
         show(*views.toTypedArray(), top = false)
         val target = searchVisit?.result?.takeIf { resetScroll && it.screen == screen }
         scroll.post {
@@ -559,32 +575,35 @@ class SettingsActivity : Activity() {
             if (to == Screen.ADMIN) pinReturn = Screen.HOME
             openScreen(to)
         }
-        addView(section(link(Screen.BROWSER, R.drawable.ic_tune, "Appearance, tabs, privacy, video and verses")))
+        addView(actionRow(R.drawable.ic_tune, tr("Browser language"), Languages.caption()) {
+            Languages.choose(this@SettingsActivity)
+        })
+        addView(section(link(Screen.BROWSER, R.drawable.ic_tune, tr("Appearance, tabs, privacy, video and verses"))))
         val status = text(accessStatus(s), 14f).apply { setTextColor(Ui.GREY) }
-        val access = heading("Access").apply { setPadding(0, 0, dp(10), 0) }
+        val access = heading(tr("Access")).apply { setPadding(0, 0, dp(10), 0) }
         addView(Ui.endOfLine(this@SettingsActivity, access, status, maxEndFraction = .68f),
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(18); bottomMargin = dp(8) })
         val lock = when {
-            unlocked -> "Unlocked"
-            store.pin() == null -> "Choose a PIN"
-            else -> "Locked"
+            unlocked -> tr("Unlocked")
+            store.pin() == null -> tr("Choose a PIN")
+            else -> tr("Locked")
         }
         val pending = store.requests().size
-        val requests = if (pending == 0) "Site requests" else count(pending, "request waiting", "requests waiting")
+        val requests = if (pending == 0) tr("Site requests") else count(pending, tr("request waiting"), tr("requests waiting"))
         val paused = s.timeGroups.count { it.pause != null }
         val temporary = s.temporaryBlocks()
-        val blocks = count(s.blockedEntries().size + temporary.size, "entry", "entries")
+        val blocks = count(s.blockedEntries().size + temporary.size, tr("entry"), tr("entries"))
         val blockDetail = when {
-            paused > 0 -> "$blocks · " + count(paused, "paused group", "paused groups")
-            s.hours.isNotEmpty() || s.generalAccessGroup != null -> "$blocks · Block sites or pause a group"
-            else -> "$blocks · Block sites and pages"
+            paused > 0 -> "$blocks · " + count(paused, tr("paused group"), tr("paused groups"))
+            s.hours.isNotEmpty() || s.generalAccessGroup != null -> tr("{0} · Block sites or pause a group", blocks)
+            else -> tr("{0} · Block sites and pages", blocks)
         }
         addView(section(
-            link(Screen.ALLOWLIST, R.drawable.ic_allow, count(s.allowedEntries().size, "entry", "entries") + " · " + requests),
+            link(Screen.ALLOWLIST, R.drawable.ic_allow, count(s.allowedEntries().size + s.allowUntil.size, tr("entry"), tr("entries")) + " · " + requests),
             link(Screen.BLOCK_LIST, R.drawable.ic_block, blockDetail),
-            link(Screen.ADMIN, R.drawable.ic_lock, "$lock · Browser mode, time groups and rules"),
+            link(Screen.ADMIN, R.drawable.ic_lock, tr("{0} · Browser mode, time groups and rules", lock)),
         ))
-        (temporary.values + s.timeGroups.mapNotNull { it.pause?.until }).minOrNull()?.let { refreshAt(it) }
+        (temporary.values + s.allowUntil.values + s.timeGroups.mapNotNull { it.pause?.until }).minOrNull()?.let { refreshAt(it) }
         s.group(s.generalAccessGroup)?.let {
             addView(pauseControls(it, ::finish), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
@@ -592,7 +611,7 @@ class SettingsActivity : Activity() {
             addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
         addView(link(Screen.ABOUT, R.drawable.ic_info, if (BuildConfig.WAIT_ON_FRESH_INSTALL)
-            "Introduction, privacy and open-source licences" else "Information, privacy and open-source licences"),
+            tr("Introduction, privacy and open-source licences") else tr("Information, privacy and open-source licences")),
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
     }
 
@@ -604,7 +623,7 @@ class SettingsActivity : Activity() {
     private fun historySection() = column().apply {
         val prefs = Ui.prefs(this@SettingsActivity)
         val savedHistory = prefs.getBoolean("save-history", false)
-        addView(switch("Save browsing history", savedHistory) {
+        addView(switch(tr("Save browsing history"), savedHistory) {
             prefs.edit().putBoolean("save-history", it).apply()
             draw()
         })
@@ -613,10 +632,10 @@ class SettingsActivity : Activity() {
         val visible = saved.filter { policy.allowsPage(it.url) }
         val recentTabs = RecentTabs.forBrowser(store)
         if (saved.isNotEmpty() || recentTabs.hasRecent || recentTabs.quickUndo != null) {
-            addView(Ui.button(this@SettingsActivity, "Clear history") {
-                settingsDialog().setTitle("Clear browsing history?")
-                    .setMessage("This also clears recently closed tabs and tab preview images.")
-                    .setNegativeButton("Cancel", null).setPositiveButton("Clear") { _, _ ->
+            addView(Ui.button(this@SettingsActivity, tr("Clear history")) {
+                settingsDialog().setTitle(tr("Clear browsing history?"))
+                    .setMessage(tr("This also clears recently closed tabs and tab preview images."))
+                    .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Clear")) { _, _ ->
                         SavedPreviews.clear(this@SettingsActivity)
                         store.clearHistory()
                         recentTabs.clear()
@@ -624,7 +643,7 @@ class SettingsActivity : Activity() {
                     }.show()
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8); bottomMargin = dp(8) })
         }
-        if (visible.isEmpty()) addView(empty(if (savedHistory) "No available pages in history yet." else "History is off."))
+        if (visible.isEmpty()) addView(empty(if (savedHistory) tr("No available pages in history yet.") else tr("History is off.")))
         for (entry in visible) addView(destination(entry.title, AddressText.tabPreview(entry.url)) {
             setResult(OPEN_HISTORY_PAGE, Intent().setData(Uri.parse(entry.url)))
             finish()
@@ -637,22 +656,22 @@ class SettingsActivity : Activity() {
         addView(switch(DOWNLOADS_SWITCH, enabled, ::setDownloads))
         addView(text(when {
             enabled -> DOWNLOADS_NOTE
-            unlocked -> "Downloads are off."
-            else -> "Downloads are off. Turning them back on needs the PIN."
+            unlocked -> tr("Downloads are off.")
+            else -> tr("Downloads are off. Turning them back on needs the PIN.")
         }, 14f).apply { setTextColor(Ui.GREY); setPadding(0, 0, 0, dp(12)) })
-        if (entries.isEmpty() && enabled) addView(empty("No downloads yet."))
+        if (entries.isEmpty() && enabled) addView(empty(tr("No downloads yet.")))
         val policy = currentPolicy()
         for (item in entries) {
             val canExport = enabled && policy.allowsDownload(item.url)
             val size = android.text.format.Formatter.formatFileSize(this@SettingsActivity, item.file.length())
-            val detail = if (canExport) size else "$size · Export unavailable under current rules"
+            val detail = if (canExport) size else tr("{0} · Export unavailable under current rules", size)
             addView(destination(item.name, detail) {
                 val dialog = settingsDialog().setTitle(item.name)
-                    .setNegativeButton("Close", null).setNeutralButton("Delete") { _, _ ->
-                        if (!item.folder.deleteRecursively()) toast("Couldn’t delete this download.")
+                    .setNegativeButton(tr("Close"), null).setNeutralButton(tr("Delete")) { _, _ ->
+                        if (!item.folder.deleteRecursively()) toast(tr("Couldn’t delete this download."))
                         draw()
                     }
-                if (canExport) dialog.setPositiveButton("Save a copy") { _, _ -> chooseDownloadDestination(item) }
+                if (canExport) dialog.setPositiveButton(tr("Save a copy")) { _, _ -> chooseDownloadDestination(item) }
                 dialog.show()
             })
         }
@@ -664,7 +683,7 @@ class SettingsActivity : Activity() {
      */
     private fun setDownloads(on: Boolean) {
         fun save(value: Boolean) {
-            if (runCatching { store.setWebDownloadsEnabled(value) }.isFailure) toast("Couldn’t save the change.")
+            if (runCatching { store.setWebDownloadsEnabled(value) }.isFailure) toast(tr("Couldn’t save the change."))
             else if (!value) MainActivity.settingsSaved()
             draw()
         }
@@ -673,10 +692,10 @@ class SettingsActivity : Activity() {
             on || unlocked -> save(on)
             else -> {
                 var off = false
-                settingsDialog().setTitle("Turn off downloads?")
-                    .setMessage("Turning them back on needs the PIN. Files already here stay until you delete them.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton("Turn off") { _, _ -> off = true }
+                settingsDialog().setTitle(tr("Turn off downloads?"))
+                    .setMessage(tr("Turning them back on needs the PIN. Files already here stay until you delete them."))
+                    .setNegativeButton(tr("Cancel"), null)
+                    .setPositiveButton(tr("Turn off")) { _, _ -> off = true }
                     .setOnDismissListener { if (off) save(false) else draw() }
                     .show()
             }
@@ -692,28 +711,28 @@ class SettingsActivity : Activity() {
             @Suppress("DEPRECATION") startActivityForResult(pick, SAVE_DOWNLOAD)
         } catch (_: android.content.ActivityNotFoundException) {
             downloadToExport = null
-            toast("This phone has no file picker.")
+            toast(tr("This phone has no file picker."))
         }
     }
 
     private fun exportDownload(item: DownloadFiles.Item, uri: Uri) {
         if (!store.webDownloadsEnabled() || !currentPolicy().allowsDownload(item.url)) {
-            toast("This download is unavailable under the current rules.")
+            toast(tr("This download is unavailable under the current rules."))
             return
         }
         thread {
             val saved = runCatching {
                 item.file.inputStream().use { input ->
-                    val output = contentResolver.openOutputStream(uri, "w") ?: throw IOException("Destination unavailable")
+                    val output = contentResolver.openOutputStream(uri, "w") ?: throw IOException(tr("Destination unavailable"))
                     output.use { input.copyTo(it) }
                 }
             }.isSuccess
-            runOnUiThread { toast(if (saved) "Copy saved." else "Couldn’t save the copy.") }
+            runOnUiThread { toast(if (saved) tr("Copy saved.") else tr("Couldn’t save the copy.")) }
         }
     }
 
     private fun aboutSection() = column().apply {
-        addView(Ui.button(this@SettingsActivity, if (BuildConfig.WAIT_ON_FRESH_INSTALL) "Introduction" else "Information") {
+        addView(Ui.button(this@SettingsActivity, if (BuildConfig.WAIT_ON_FRESH_INSTALL) tr("Introduction") else tr("Information")) {
             val list = store.list() ?: Settings.starter
             val counter = store.tick(waitingClock())
             Reminders.browse(this@SettingsActivity, list, ::openBrowserLink,
@@ -722,52 +741,83 @@ class SettingsActivity : Activity() {
                 Reminders.hoursLabel(this@SettingsActivity, it)
             }
         })
-        if (!BuildConfig.WAIT_ON_FRESH_INSTALL) addView(text("Two opening pages, plus readings when general access is first enabled and time groups are first offered.", 14f).apply {
+        if (!BuildConfig.WAIT_ON_FRESH_INSTALL) addView(text(tr("Two opening pages, plus readings when general access is first enabled and time groups are first offered."), 14f).apply {
             setTextColor(Ui.GREY)
         })
-        addView(Ui.button(this@SettingsActivity, "Licence for this app", onClick = ::showAppLicence),
+        addView(Ui.button(this@SettingsActivity, tr("Licence for this app"), onClick = ::showAppLicence),
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-        addView(Ui.button(this@SettingsActivity, "Engine licences") {
+        addView(Ui.button(this@SettingsActivity, tr("Engine licences")) {
             licenceReader.show()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-        addView(Ui.button(this@SettingsActivity, "Privacy policy", onClick = ::showPrivacyPolicy),
+        addView(Ui.button(this@SettingsActivity, tr("Privacy policy"), onClick = ::showPrivacyPolicy),
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         // Which build this is, for checking the signer or for an email about a problem; shown once copied.
         val details = text("", 14f).apply { setTextColor(Ui.GREY); setTextIsSelectable(true); visibility = View.GONE; setPadding(0, dp(8), 0, 0) }
-        addView(Ui.button(this@SettingsActivity, "Copy build details") {
+        addView(Ui.button(this@SettingsActivity, tr("Copy build details")) {
             val t = buildDetails()
             getSystemService(android.content.ClipboardManager::class.java)
-                ?.setPrimaryClip(android.content.ClipData.newPlainText("Build details", t))
-            details.text = "Copied:\n$t"
+                ?.setPrimaryClip(android.content.ClipData.newPlainText(tr("Build details"), t))
+            details.text = tr("Copied:\n{0}", t)
             details.visibility = View.VISIBLE
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         addView(details)
-        addView(Ui.button(this@SettingsActivity, "Copy bug report details") {
+        addView(Ui.button(this@SettingsActivity, tr("Copy bug report details")) {
             val report = buildDetails(brief = true) +
-                "\nLast crash · " + lastCrash()
+                tr("\nLast crash · ") + lastCrash()
             getSystemService(android.content.ClipboardManager::class.java)
-                ?.setPrimaryClip(android.content.ClipData.newPlainText("Bug report", report))
+                ?.setPrimaryClip(android.content.ClipData.newPlainText(tr("Bug report"), report))
             details.text = report
             details.visibility = View.VISIBLE
-            toast("Bug report details copied.")
+            toast(tr("Bug report details copied."))
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         // Safe Browsing is described as this build has it: only a build with the makers' key offers it.
-        val safeBrowsing = if (MainActivity.safeBrowsingAvailable) "Google Safe Browsing has a switch for each browser " +
+        val safeBrowsing = if (MainActivity.safeBrowsingAvailable) tr("Google Safe Browsing has a switch for each browser " +
             "mode (Settings › Browser › Privacy): off by default with Allowlist only, on with general access. When it's on, the browser " +
-            "downloads Google's lists, and sends Google a short hash prefix only when an address matches."
-            else "This version doesn't include Google Safe Browsing, so it never contacts Google for it."
+            "downloads Google's lists, and sends Google a short hash prefix only when an address matches.")
+            else tr("This version doesn't include Google Safe Browsing, so it never contacts Google for it.")
         val about = assets.open("notices/about.txt").bufferedReader().use { it.readText() }
-            .replace("{safe-browsing}", safeBrowsing).replace("{now}", privacyNow())
+        Languages.section?.let { section ->
+            val credit = text(Ui.linked(section.notice, ::openBrowserLink), 15f).apply {
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
+            }
+            addView(Ui.fold(this@SettingsActivity, tr("© Permissions") + " · " + section.translation, credit, open = false))
+            if (section.translation == "KOOTB") addView(koreanCorrections())
+        }
         // "## " starts a section heading; blank lines separate paragraphs.
         for (paragraph in about.trim().split(Regex("\n\\s*\n"))) {
-            val t = paragraph.trim()
+            // Only registered introductory and explanatory paragraphs are localized.
+            // Provider notices and the licence and policy documents keep their original wording.
+            val raw = paragraph.trim()
+            val t = when {
+                raw.startsWith("## ") -> "## " + tr(raw.removePrefix("## "))
+                raw == "{now}" -> privacyNow()
+                // In the chosen language and then in full in English, as the language picker shows it.
+                raw.startsWith("AI translated this app") -> Languages.note()
+                "{safe-browsing}" in raw -> raw.split(" {safe-browsing} ").joinToString(" $safeBrowsing ") { tr(it) }
+                else -> tr(raw)
+            }
             if (t.startsWith("## ")) addView(heading(t.removePrefix("## ")).apply { setPadding(0, dp(18), 0, 0) })
             else addView(text(Ui.linked(t, ::openBrowserLink), 15f).apply {
                 movementMethod = android.text.method.LinkMovementMethod.getInstance()
                 setPadding(0, dp(8), 0, 0)
-                if (t.startsWith("On this phone now")) setTextColor(Ui.GREY)
+                if (raw == "{now}") setTextColor(Ui.GREY)
             })
         }
+    }
+
+    /** Every verse whose published Korean wording was changed, with the old and new words. */
+    private fun koreanCorrections(): View {
+        val list = assets.open("notices/korean-corrections.md").bufferedReader().use { it.readText() }
+        val title = list.lineSequence().first().removePrefix("# ")
+        val body = column()
+        for (paragraph in list.substringAfter('\n').trim().split(Regex("\n\\s*\n"))) {
+            if (paragraph.startsWith("## ")) body.addView(heading(paragraph.removePrefix("## ")).apply { setPadding(0, dp(14), 0, 0) })
+            else body.addView(text(Ui.linked(paragraph, ::openBrowserLink), 15f).apply {
+                movementMethod = android.text.method.LinkMovementMethod.getInstance()
+                setPadding(0, dp(8), 0, 0)
+            })
+        }
+        return Ui.fold(this, title, body, open = false)
     }
 
     /**
@@ -790,18 +840,18 @@ class SettingsActivity : Activity() {
             else @Suppress("DEPRECATION") pm.getInstallerPackageName(packageName)
         } catch (_: Exception) { null }
         val from = when {
-            installer == null -> "not recorded"
+            installer == null -> tr("not recorded")
             installer == "com.android.vending" -> "Google Play"
             installer.startsWith("dev.imranr.obtainium") -> "Obtainium"
             else -> installer
         }
         val abi = if (android.os.Process.is64Bit()) android.os.Build.SUPPORTED_64_BIT_ABIS.firstOrNull() else android.os.Build.SUPPORTED_32_BIT_ABIS.firstOrNull()
         return listOfNotNull(
-            "Allowlist Browser ${info.versionName} ($code), ${if (BuildConfig.WAIT_ON_FRESH_INSTALL) "personal" else "public"} edition",
-            if (brief) null else "Signing certificate SHA-256: $certificate",
-            "Engine: GeckoView ${org.mozilla.geckoview.BuildConfig.GRE_MILESTONE} (${org.mozilla.geckoview.BuildConfig.MOZ_APP_BUILDID})",
-            "Android ${android.os.Build.VERSION.RELEASE} (API ${android.os.Build.VERSION.SDK_INT}), ${abi ?: "?"}",
-            if (brief) null else "Installed from: $from",
+            tr("Allowlist Browser {0} ({1}), {2} edition", info.versionName, code, if (BuildConfig.WAIT_ON_FRESH_INSTALL) "personal" else "public"),
+            if (brief) null else tr("Signing certificate SHA-256: {0}", certificate),
+            tr("Engine: GeckoView {0} ({1})", org.mozilla.geckoview.BuildConfig.GRE_MILESTONE, org.mozilla.geckoview.BuildConfig.MOZ_APP_BUILDID),
+            tr("Android {0} (API {1}), {2}", android.os.Build.VERSION.RELEASE, android.os.Build.VERSION.SDK_INT, abi ?: "?"),
+            if (brief) null else tr("Installed from: {0}", from),
         ).joinToString("\n")
     }
 
@@ -817,26 +867,26 @@ class SettingsActivity : Activity() {
                         android.app.ApplicationExitInfo.REASON_ANR) }
             }.getOrNull()
             if (exit != null) return when (exit.reason) {
-                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> "Native crash"
-                android.app.ApplicationExitInfo.REASON_ANR -> "App stopped responding"
-                else -> "App crash"
+                android.app.ApplicationExitInfo.REASON_CRASH_NATIVE -> tr("Native crash")
+                android.app.ApplicationExitInfo.REASON_ANR -> tr("App stopped responding")
+                else -> tr("App crash")
             }
         }
-        return if (pageCrash > 0) "Web content process crash" else "No crash information available"
+        return if (pageCrash > 0) tr("Web content process crash") else tr("No crash information available")
     }
 
     private fun privacyNow(): String {
         val prefs = Ui.prefs(this)
-        fun onOff(on: Boolean) = if (on) "on" else "off"
+        fun onOff(on: Boolean) = if (on) tr("on") else tr("off")
         val search = AddressSearch.from(prefs.getString(AddressSearch.PREF, null))
-        return "On this phone now: " + listOfNotNull(
+        return tr("On this phone now: ") + listOfNotNull(
             if (MainActivity.safeBrowsingAvailable)
-                "Google Safe Browsing " + onOff(MainActivity.safeBrowsingOn(this, activeList().generalAccessGroup != null))
+                tr("Google Safe Browsing ") + onOff(MainActivity.safeBrowsingOn(this, activeList().generalAccessGroup != null))
             else null,
-            "history " + onOff(prefs.getBoolean("save-history", false)),
-            "Secure DNS · " + SecureDns.from(prefs.getString(SecureDns.KEY, null)).label,
-            "temporary site data " + onOff(prefs.getBoolean("private", false)),
-            if (search == AddressSearch.OFF) "address bar search off" else "address bar search with ${search.label}",
+            tr("history ") + onOff(prefs.getBoolean("save-history", false)),
+            tr("Secure DNS · ") + SecureDns.from(prefs.getString(SecureDns.KEY, null)).label,
+            tr("temporary site data ") + onOff(prefs.getBoolean("private", false)),
+            if (search == AddressSearch.OFF) tr("address bar search off") else tr("address bar search with {0}", search.label),
         ).joinToString(", ") + "."
     }
 
@@ -851,23 +901,23 @@ class SettingsActivity : Activity() {
     private fun showAppLicence() {
         val text = try {
             assets.open("notices/app-licence.txt").bufferedReader().use { it.readText() }
-        } catch (e: IOException) { toast("The licence couldn't be opened."); return }
+        } catch (e: IOException) { toast(tr("The licence couldn't be opened.")); return }
         settingsDialog()
-            .setTitle("Licence for this app")
+            .setTitle(Languages.original(tr("Licence for this app")))
             .setView(ScrollView(this).apply {
                 addView(text(AppLicence.reflow(text), 15f).apply {
                     setTextIsSelectable(true)
                     setPadding(dp(22), dp(8), dp(22), dp(12))
                 })
             })
-            .setPositiveButton("Close", null)
+            .setPositiveButton(tr("Close"), null)
             .show()
     }
 
     private fun showPrivacyPolicy() {
         val html = try {
             assets.open("notices/privacy.html").bufferedReader().use { it.readText() }
-        } catch (e: IOException) { toast("The privacy policy couldn't be opened."); return }
+        } catch (e: IOException) { toast(tr("The privacy policy couldn't be opened.")); return }
         // The dialog's title names it, so the page's own <h1> goes; blank lines between paragraphs and
         // headings, single lines between list items.
         val body = html.replace(Regex("(?s)<head>.*?</head>|<title>.*?</title>|<style>.*?</style>|<h1>.*?</h1>"), "")
@@ -893,14 +943,14 @@ class SettingsActivity : Activity() {
             }, start, end, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
         settingsDialog()
-            .setTitle("Privacy policy")
+            .setTitle(Languages.original(tr("Privacy policy")))
             .setView(ScrollView(this).apply {
                 addView(text(page.trim(), 15f).apply {
                     movementMethod = android.text.method.LinkMovementMethod.getInstance()
                     setPadding(dp(22), dp(8), dp(22), dp(12))
                 })
             })
-            .setPositiveButton("Close", null)
+            .setPositiveButton(tr("Close"), null)
             .show()
     }
 
@@ -908,10 +958,10 @@ class SettingsActivity : Activity() {
         startActivity(MainActivity.webLinkIntent(this, Uri.parse(url)))
     }
 
-    private fun settingsVerse(verse: Verse = Verse("Psalm 16:1", "Protect me, God, for I take refuge in you.")) = column().apply {
+    private fun settingsVerse(verse: Verse) = column().apply {
         setPadding(0, dp(16), 0, 0)
-        addView(text(verse.text, 15f).apply { setTypeface(Typeface.SERIF, Typeface.ITALIC); setTextColor(Ui.GREY) })
-        val ref = text("${verse.ref} (${verse.translation})", 13f).apply { setTextColor(Ui.GREY) }
+        addView(text(verse.heading ?: verse.text, 15f).apply { setTypeface(Typeface.SERIF, Typeface.ITALIC); setTextColor(Ui.GREY) })
+        val ref = text(verse.displayRef(), 13f).apply { setTextColor(Ui.GREY) }
         val notice = Ui.permissions(this@SettingsActivity, verse, ::openBrowserLink)
         if (notice == null) addView(ref)
         else {
@@ -923,25 +973,25 @@ class SettingsActivity : Activity() {
 
     private fun waitingCount(): String {
         val n = store.requests().size
-        return if (n == 0) "None waiting" else "$n waiting for the PIN"
+        return if (n == 0) tr("None waiting") else tr("{0} waiting for the PIN", n)
     }
 
     /** Admin, once unlocked: the sections that change what opens, and the PIN. */
     private fun adminSection(s: Settings) = column().apply {
-        addView(text("Everything here changes what can open. Admin locks when you leave Settings or switch apps.", 15f))
+        addView(text(tr("Everything here changes what can open. Admin locks when you leave Settings or switch apps."), 15f))
         addView(destination(Screen.MODE, accessStatus(s)))
         addView(destination(Screen.REQUESTS, waitingCount()))
-        addView(destination(Screen.GROUPS.label, count(s.timeGroups.size, "group", "groups")) {
+        addView(destination(Screen.GROUPS.label, count(s.timeGroups.size, tr("group"), tr("groups"))) {
             openScreen(Screen.GROUPS)
-            offerGroupReading(s, "Add time group") { editGroup(s) }
+            offerGroupReading(s, tr("Add time group")) { editGroup(s) }
         })
         addView(reviewButton(s))
-        addView(destination(Screen.RULES, "Helper hosts, switches and CAPTCHA checks"))
-        addView(destination(Screen.PIN, "Change PIN · Authenticator for site requests"))
-        if (!BuildConfig.WAIT_ON_FRESH_INSTALL) addView(Ui.foldText(this@SettingsActivity, "Check your setup together",
-            "Try an approved page and one meant to stay closed. Open a link from an app you use. " +
-                "For a wider boundary, check both Wi-Fi and mobile data with the person who manages the device or network."))
-        addView(Ui.button(this@SettingsActivity, "Lock") {
+        addView(destination(Screen.RULES, tr("Helper hosts, switches and CAPTCHA checks")))
+        addView(destination(Screen.PIN, tr("Change PIN · Authenticator for site requests")))
+        if (!BuildConfig.WAIT_ON_FRESH_INSTALL) addView(Ui.foldText(this@SettingsActivity, tr("Check your setup together"),
+            tr("Try an approved page and one meant to stay closed. Open a link from an app you use. " +
+                "For a wider boundary, check both Wi-Fi and mobile data with the person who manages the device or network.")))
+        addView(Ui.button(this@SettingsActivity, tr("Lock")) {
             unlocked = false
             pinReturn = Screen.HOME
             draw(resetScroll = true)
@@ -974,7 +1024,7 @@ class SettingsActivity : Activity() {
                     proceed()
                 }
             }
-            .setNegativeButton("Not now") { _, _ -> cancel() }
+            .setNegativeButton(tr("Not now")) { _, _ -> cancel() }
             .setOnCancelListener { cancel() }
             .show()
         return true
@@ -1034,7 +1084,7 @@ class SettingsActivity : Activity() {
         layoutParams = LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { bottomMargin = dp(8) }
     }
 
-    private fun unlockButton(resume: Boolean = false) = listTool(if (resume) "Unlock to resume" else "Unlock to edit", R.drawable.ic_lock) {
+    private fun unlockButton(resume: Boolean = false) = listTool(if (resume) tr("Unlock to resume") else tr("Unlock to edit"), R.drawable.ic_lock) {
         pinReturn = screen
         openScreen(Screen.ADMIN)
     }
@@ -1045,36 +1095,64 @@ class SettingsActivity : Activity() {
         return column().apply {
             setPadding(dp(14), dp(12), dp(14), dp(6))
             background = Ui.rounded(this@SettingsActivity, Ui.SAND, stroke = Ui.LINE)
-            addView(text(if (c.afterReset) Reminders.RESET_TITLE else "The first ${Waiting.HOURS} hours", 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+            addView(text(if (c.afterReset) Reminders.RESET_TITLE else tr("The first {0} hours", Waiting.HOURS), 17f).apply { setTypeface(typeface, Typeface.BOLD) })
             if (c.afterReset) addView(text(Reminders.RESET_HELP, 15f))
-            addView(text("Until they're up, in ${Waiting.left(c.left)}, only the built-in starting list opens. The list " +
-                "you set up here opens then.", 15f))
+            addView(text(tr("Until they're up, in {0}, only the built-in starting list opens. The list you set up here opens then.", Waiting.left(c.left)), 15f))
             addView(text(Reminders.LONGER_SHORT, 14f).apply { setTextColor(Ui.GREY); setPadding(0, dp(6), 0, 0) })
-            addView(Ui.foldText(this@SettingsActivity, "Why it can take longer", Reminders.LONGER))
-            addView(Ui.foldText(this@SettingsActivity, "Why there's a wait", Reminders.wait("If you decide in a hard " +
-                "moment to get around the list, you get two days to think it over, pray about it, and talk to someone you trust.", afterReset = c.afterReset)))
+            addView(Ui.foldText(this@SettingsActivity, tr("Why it can take longer"), Reminders.LONGER))
+            addView(Ui.foldText(this@SettingsActivity, tr("Why there's a wait"), Reminders.wait(tr("If you decide in a hard " +
+                "moment to get around the list, you get two days to think it over, pray about it, and talk to someone you trust."), afterReset = c.afterReset)))
         }
     }
 
     // ---- ALLOWLIST · PIN REQUIRED, locked -------------------------------------------------------
 
-    private fun lockedSection(action: QuickAllow? = null): View {
+    /** What the browser asked the PIN screen to allow, checked against the rules as they are now. */
+    private fun pinChange(s: Settings): PinChange? =
+        ProtectedVideo.decode(intent.getStringExtra(ALLOW_PROTECTED_VIDEO))
+            ?.takeIf { it !in s.protectedVideo }?.let { ProtectedVideo.Approval(it, today()) }
+            ?: QuickAllow.decode(intent.getStringExtra(ALLOW_ENTRY))?.let(s::quickAllow)
+
+    private fun today(): LocalDate = ScheduleTime.now()?.toLocalDate() ?: LocalDate.now()
+
+    private fun lockedSection(action: PinChange? = null): View {
         val box = column()
+        // Timers, codes and included files belong to an address, not to a site's other permissions.
+        val entry = action as? QuickAllow
         if (action != null) {
+            if (quickMinutes != null && entry?.canSetTimer != true) return empty(tr("The rules changed. Check the address again."))
             box.addView(heading(action.label))
             box.addView(text(action.scope, 16f))
             box.addView(text(action.description, 16f).apply { setPadding(0, dp(12), 0, dp(8)) })
-            val helpers = Request.helpers(action.target)
-            if (action.addsToList && helpers.isNotEmpty()) box.addView(optionNote(
-                "Also allows resources from " + helpers.joinToString(", ") { Settings.show(it) } + "."))
+            action.note?.let { box.addView(optionNote(it)) }
+            if (entry?.addsToList == true) box.showResources(entry.target)
             if (store.tick(waitingClock()) != null) box.addView(optionNote(
-                "The initial wait still applies. Only the starting list can open during the wait."))
+                tr("The initial wait still applies. Only the starting list can open during the wait.")))
+            else if (entry?.canSetTimer == true && store.pin() != null) {
+                val codeOption = if (approval.enabled) Ui.button(this, tr("Use authenticator for this timer")) {
+                    val minutes = quickMinutes ?: return@button
+                    val fresh = store.list() ?: Settings.starter
+                    if (!checkingPin && fresh.quickAllow(entry.target) == entry)
+                        confirmTimerCode(TimerApproval.Allow(entry.target, minutes, fresh.allowUntil[entry.target]))
+                } else null
+                fun showCode() { codeOption?.visibility = if (quickMinutes != null) View.VISIBLE else View.GONE }
+                box.addView(durationButton(quickMinutes) { quickMinutes = it; showCode() })
+                codeOption?.let {
+                    box.addView(it, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(6) })
+                    showCode()
+                }
+            }
+            if (entry?.resume != null && !entry.unblock && approval.enabled) {
+                box.addView(Ui.button(this, tr("End pause with code")) {
+                    if (!checkingPin) confirmTimerCode(TimerApproval.Resume(entry.target, entry.resume))
+                })
+            }
         }
         when {
-            store.pinDamaged() -> box.addView(text("The saved PIN can't be read, so the list stays locked.", 15f))
+            store.pinDamaged() -> box.addView(text(tr("The saved PIN can't be read, so the list stays locked."), 15f))
             store.pin() == null -> {
                 box.addView(text(PIN_SETUP_NOTE, 15f))
-                box.addView(Ui.button(this, "Choose a PIN", strong = true) {
+                box.addView(Ui.button(this, tr("Choose a PIN"), strong = true) {
                     showChoosePin(firstTime = true) {
                         // The list shown is the one saved from now on.
                         if (store.list() == null) store.saveList(Settings.starter, waitingClock())
@@ -1083,9 +1161,14 @@ class SettingsActivity : Activity() {
                 })
             }
             else -> {
-                val pin = pinField("PIN")
+                val pin = pinField(tr("PIN"))
                 val status = text(pinNote, 15f).apply { setTextColor(Ui.RED); visibility = if (pinNote.isEmpty()) View.GONE else View.VISIBLE }
-                val unlock = Ui.button(this, if (action == null) "Unlock" else "Allow", strong = true) {}
+                val verb = when {
+                    action == null -> tr("Unlock")
+                    entry?.resume != null && !entry.unblock -> tr("End pause")
+                    else -> tr("Allow")
+                }
+                val unlock = Ui.button(this, verb, strong = true) {}
                 fun attempt() {
                     if (checkingPin) return
                     val typed = pin.text.toString()
@@ -1093,13 +1176,14 @@ class SettingsActivity : Activity() {
                     if (!Pin.valid(typed)) {
                         status.visibility = View.VISIBLE
                         status.setTextColor(Ui.RED)
-                        status.text = "The PIN must be 4 to 8 digits."
+                        status.text = tr("The PIN must be 4 to 8 digits.")
                         return
                     }
+                    val minutes = quickMinutes
                     checkingPin = true
                     unlock.isEnabled = false
                     status.visibility = View.VISIBLE
-                    status.text = "Checking…"
+                    status.text = tr("Checking…")
                     status.setTextColor(Ui.GREY)
                     thread {
                         val result = try {
@@ -1114,15 +1198,15 @@ class SettingsActivity : Activity() {
                                 is Pin.Result.Right -> ""
                                 is Pin.Result.Wrong -> {
                                     val left = Pin.FREE_TRIES - result.pin.failures
-                                    if (left > 0) "Wrong PIN. $left more ${if (left == 1) "try" else "tries"} before a wait."
-                                    else "Wrong PIN. Wait ${duration(Pin.waitAfter(result.pin.failures))} before the next try."
+                                    if (left > 0) tr("Wrong PIN. {0} more {1} before a wait.", left, if (left == 1) tr("try") else tr("tries"))
+                                    else tr("Wrong PIN. Wait {0} before the next try.", duration(Pin.waitAfter(result.pin.failures)))
                                 }
-                                is Pin.Result.Wait -> "Too many wrong tries. Wait ${duration(result.millis)}."
-                                null -> "Couldn't check the saved PIN. The list is still locked."
+                                is Pin.Result.Wait -> tr("Too many wrong tries. Wait {0}.", duration(result.millis))
+                                null -> tr("Couldn't check the saved PIN. The list is still locked.")
                             }
                             when {
                                 result !is Pin.Result.Right -> draw()
-                                action != null -> approveEntry(action)
+                                action != null -> approveEntry(action, minutes)
                                 else -> finishUnlock()
                             }
                         }
@@ -1131,13 +1215,15 @@ class SettingsActivity : Activity() {
                 unlock.setOnClickListener { attempt() }
                 pin.setOnEditorActionListener { _, id, _ -> if (id == EditorInfo.IME_ACTION_DONE) { attempt(); true } else false }
                 box.addView(text(when {
-                    action != null -> "The PIN approves only this change. Other blocks and time limits still apply."
-                    downloadsAfterUnlock -> "Enter the PIN to turn downloads back on."
-                    pinReturn in listOf(Screen.GROUPS, Screen.BLOCK_LIST, Screen.RULES) -> "Enter the PIN to review ${pinReturn.label}."
-                    else -> "Enter the PIN to open Admin and change the lists."
+                    entry?.canSetTimer == true && approval.enabled && store.tick(waitingClock()) == null ->
+                        tr("Choose a duration to use a code, or enter the PIN. Other blocks and time limits still apply.")
+                    action != null -> tr("This approves only this change. Other blocks and time limits still apply.")
+                    downloadsAfterUnlock -> tr("Enter the PIN to turn downloads back on.")
+                    pinReturn in listOf(Screen.GROUPS, Screen.BLOCK_LIST, Screen.RULES) -> tr("Enter the PIN to review {0}.", pinReturn.label)
+                    else -> tr("Enter the PIN to open Admin and change the lists.")
                 }, 15f))
                 if (action == null && store.generalAccessPause() == GeneralAccessPause.UntilPin) {
-                    box.addView(text("Entering the correct PIN also resumes the general access schedule.", 15f))
+                    box.addView(text(tr("Entering the correct PIN also resumes the general access schedule."), 15f))
                 }
                 box.addView(LinearLayout(this).apply {
                     gravity = Gravity.CENTER_VERTICAL
@@ -1150,7 +1236,7 @@ class SettingsActivity : Activity() {
         if (action != null) return box
         val asked = store.requests().size
         box.addView(reviewButton(store.list() ?: Settings.starter))
-        if (asked > 0) box.addView(text("$asked ${if (asked == 1) "request is" else "requests are"} waiting for approval.", 15f).apply {
+        if (asked > 0) box.addView(text(tr("{0} {1} waiting for approval.", asked, if (asked == 1) tr("request is") else tr("requests are")), 15f).apply {
             setTextColor(Ui.BLUE); setPadding(0, dp(6), 0, 0)
         })
         return box
@@ -1158,8 +1244,8 @@ class SettingsActivity : Activity() {
 
     private fun reviewButton(s: Settings): View {
         val overlaps = if (unlocked) AdminReview.conflicts(s) else emptyList()
-        val detail = if (overlaps.isEmpty()) "Group time and changes"
-            else count(overlaps.size, "block", "blocks") + " affecting the allowlist"
+        val detail = if (overlaps.isEmpty()) tr("Group time and changes")
+            else count(overlaps.size, tr("block"), tr("blocks")) + tr(" affecting the allowlist")
         return destination(Screen.REVIEW, detail).apply {
             overlaps.mapNotNull { it.until }.minOrNull()?.let { refreshAt(it) }
         }
@@ -1168,21 +1254,32 @@ class SettingsActivity : Activity() {
     private fun reviewPage(s: Settings): View {
         val overlaps = if (unlocked) AdminReview.conflicts(s) else emptyList()
         val report = store.review.report(s.timeGroups, previous = unlocked)
-        return ReviewPage(this, report, overlaps).apply {
+        val permissions = if (unlocked) s.protectedVideo else null
+        return ReviewPage(this, report, overlaps, permissions, remove = { change(s, s.withoutProtectedVideo(it)) }).apply {
             overlaps.mapNotNull { it.until }.minOrNull()?.let { refreshAt(it) }
         }
     }
 
-    private fun approveEntry(action: QuickAllow) {
+    private fun approveEntry(action: PinChange, minutes: Int?) {
+        if (minutes != quickMinutes) return draw()
+        val entry = action as? QuickAllow
         val old = store.list() ?: Settings.starter
-        val updated = action.applyTo(old)
+        val updated = if (minutes == null) action.applyTo(old)
+        else if (entry?.canSetTimer == true && old.quickAllow(entry.target) == entry)
+            timedApproval(old, entry.target, minutes, authorized = true) ?: return draw()
+        else null
         if (updated == null) {
-            toast("The entry changed. Check the address again.")
+            toast(tr("The entry changed. Check the address again."))
         } else {
             if (!change(old, updated)) return
             val asked = store.requests()
-            if (action.target in asked) store.saveRequests(asked - action.target)
-            toast(if (store.pending() != null) "Saved. The initial wait still applies." else "Access updated.")
+            if (entry?.addsToList == true && entry.target in asked) store.saveRequests(asked - entry.target)
+            toast(when {
+                minutes != null -> tr("Allowed for {0}.", timerLabel(minutes))
+                entry?.resume != null && !entry.unblock -> tr("Pause ended. Other rules still apply.")
+                store.pending() != null -> tr("Saved. The initial wait still applies.")
+                else -> tr("Access updated.")
+            })
         }
         finish()
     }
@@ -1197,7 +1294,7 @@ class SettingsActivity : Activity() {
         // thing and stay locked, so the phone isn't handed back with Admin open.
         if (downloadsAfterUnlock && heldImport == null) {
             downloadsAfterUnlock = false
-            toast(if (runCatching { store.setWebDownloadsEnabled(true) }.isSuccess) "Downloads are on." else "Couldn’t save the change.")
+            toast(if (runCatching { store.setWebDownloadsEnabled(true) }.isSuccess) tr("Downloads are on.") else tr("Couldn’t save the change."))
             openScreen(to)
             return
         }
@@ -1208,25 +1305,36 @@ class SettingsActivity : Activity() {
         // Finish an import that was waiting for approval.
         val held = heldImport
         heldImport = null
+        val filesFor = intent.getStringExtra(FILE_OWNER)
         if (held != null) chooseList(held)
-        else showGeneralAccessReading()
+        else if (to == Screen.RULES && filesFor != null) {
+            val hosts = intent.getStringArrayListExtra(FILE_HOSTS).orEmpty()
+            intent.removeExtra(FILE_OWNER)
+            intent.removeExtra(FILE_HOSTS)
+            val list = store.list() ?: Settings.starter
+            when {
+                filesFor.isEmpty() -> reviewFiles(list)
+                filesFor in list.owners() -> reviewFiles(list, owner = filesFor, observed = hosts)
+                else -> toast(tr("The entry changed. Open the report again."))
+            }
+        } else showGeneralAccessReading()
     }
 
     private fun pinSection() = column().apply {
-        addView(text("Whoever knows the PIN can change which sites open. If it's forgotten, open Backup from either list.", 15f))
-        addView(Ui.button(this@SettingsActivity, "Change PIN") { showChoosePin(firstTime = false) { draw(resetScroll = true) } })
-        addView(heading("Authenticator for site requests and time zones"))
-        addView(text("A trusted partner can approve one exact host from their authenticator. Confirm the address together before sharing a code. " +
-            "A standard code cannot prove which change your trusted partner intended. When paired, changing the schedule zone or travel mode requires both Admin and a fresh code.", 15f))
-        addView(Ui.button(this@SettingsActivity, if (approval.enabled) "Disable authenticator" else "Set up authenticator") {
+        addView(text(tr("Whoever knows the PIN can change which sites open. If it's forgotten, open Backup from either list."), 15f))
+        addView(Ui.button(this@SettingsActivity, tr("Change PIN")) { showChoosePin(firstTime = false) { draw(resetScroll = true) } })
+        addView(heading(tr("Authenticator for sites, timers and time zones")))
+        addView(text(tr("One code can approve a requested exact host, allow an address for a set time, or end one address pause. Confirm the address, scope and duration together first. " +
+            "A standard code cannot prove which change your trusted partner intended. When paired, changing the schedule zone or travel mode requires both Admin and a fresh code."), 15f))
+        addView(Ui.button(this@SettingsActivity, if (approval.enabled) tr("Disable authenticator") else tr("Set up authenticator")) {
             confirmAuthenticatorChange()
         })
     }
 
     private fun confirmAuthenticatorChange() {
-        val pin = pinField("Admin PIN")
-        val dialog = settingsDialog().setTitle("Confirm the Admin PIN")
-            .setView(pin).setPositiveButton("Continue", null).setNegativeButton("Cancel", null).show()
+        val pin = pinField(tr("Admin PIN"))
+        val dialog = settingsDialog().setTitle(tr("Confirm the Admin PIN"))
+            .setView(pin).setPositiveButton(tr("Continue"), null).setNegativeButton(tr("Cancel"), null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener { button ->
             if (!unlocked || checkingPin) return@setOnClickListener
             val entered = pin.text.toString()
@@ -1240,14 +1348,14 @@ class SettingsActivity : Activity() {
                     button.isEnabled = true
                     if (result !is Pin.Result.Right) {
                         pin.text.clear()
-                        pin.error = if (result is Pin.Result.Wait) "Wait ${(result.millis + 999) / 1000} seconds." else "PIN not accepted."
+                        pin.error = if (result is Pin.Result.Wait) tr("Wait {0} seconds.", (result.millis + 999) / 1000) else tr("PIN not accepted.")
                         return@runOnUiThread
                     }
                     dialog.dismiss()
                     if (!approval.enabled) enrollAuthenticator() else {
                         runCatching { approval.disable() }
-                            .onSuccess { store.review.changed("Authenticator disabled") }
-                            .onFailure { toast("Couldn’t remove the authenticator key.") }
+                            .onSuccess { store.review.changed(tr("Authenticator disabled")) }
+                            .onFailure { toast(tr("Couldn’t remove the authenticator key.")) }
                         draw()
                     }
                 }
@@ -1258,19 +1366,19 @@ class SettingsActivity : Activity() {
     private fun enrollAuthenticator() {
         val secret = Totp.secret()
         setupSecret = secret
-        val code = pinField("6-digit code")
+        val code = pinField(tr("6-digit code"))
         val body = column().apply {
             setPadding(dp(22), dp(8), dp(22), dp(6))
-            addView(text("On the partner’s phone, add a time-based account named Allowlist Browser. Enter this setup key without spaces. Keep it private.", 15f))
+            addView(text(tr("On the partner’s phone, add a time-based account named Allowlist Browser. Enter this setup key without spaces. Keep it private."), 15f))
             addView(text(Totp.base32(secret).chunked(4).joinToString(" "), 18f).apply {
                 typeface = Typeface.MONOSPACE
                 setPadding(0, dp(12), 0, dp(12))
             })
-            addView(text("Use SHA-1, 6 digits and 30 seconds. Enter a code to verify setup.", 14f))
+            addView(text(tr("Use SHA-1, 6 digits and 30 seconds. Enter a code to verify setup."), 14f))
             addView(code)
         }
-        val dialog = settingsDialog().setTitle("Pair an authenticator").setView(ScrollView(this).apply { addView(body) })
-            .setNegativeButton("Cancel", null).setPositiveButton("Verify", null).create()
+        val dialog = settingsDialog().setTitle(tr("Pair an authenticator")).setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Verify"), null).create()
         dialog.window?.addFlags(WindowManager.LayoutParams.FLAG_SECURE)
         dialog.setOnDismissListener { secret.fill(0); setupSecret = null }
         dialog.show()
@@ -1278,41 +1386,78 @@ class SettingsActivity : Activity() {
             if (!unlocked || setupSecret !== secret) { dialog.dismiss(); return@setOnClickListener }
             val success = runCatching { approval.setup(secret, code.text.toString()) }.getOrElse {
                 dialog.dismiss()
-                toast("The phone couldn’t store an authenticator key.")
+                toast(tr("The phone couldn’t store an authenticator key."))
                 return@setOnClickListener
             }
-            if (!success) code.error = if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else "Check the current code and the partner’s clock."
+            if (!success) code.error = if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else tr("Check the current code and the partner’s clock.")
             else {
                 dialog.dismiss()
-                store.review.changed("Authenticator enabled")
+                store.review.changed(tr("Authenticator enabled"))
                 draw()
-                toast("Authenticator paired. Use the next code for a site.")
+                toast(tr("Authenticator paired. Use the next code for a site."))
+            }
+        }
+    }
+
+    /** A code approves just the displayed change. Do not unlock Admin or resume general access. */
+    private fun confirmTimerCode(change: TimerApproval) {
+        if (!approval.enabled || checkingPin) return
+        val r = change.target
+        val code = pinField(tr("Authenticator code"))
+        val title = when (change) {
+            is TimerApproval.Allow -> tr("Allow for {0}?", timerLabel(change.minutes))
+            is TimerApproval.Resume -> tr("End this pause now?")
+        }
+        val body = column().apply {
+            setPadding(dp(22), dp(6), dp(22), dp(6))
+            addView(text(r.blockScope(), 16f))
+            if (change is TimerApproval.Allow) showResources(r)
+            addView(text(tr("Confirm this change with your trusted partner before asking for the code. " +
+                "Other rules still apply."), 15f))
+            addView(code)
+        }
+        val dialog = settingsDialog().setTitle(title).setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Confirm"), null).show()
+        adminDialogs.add(dialog)
+        if (!approval.reserve(change.reservation())) code.error =
+            if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else tr("Wait for a fresh code.")
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+            if (!dialog.isShowing || checkingPin || !approval.enabled) return@setOnClickListener
+            val problem = runCatching { approval.approveTimer(change, code.text.toString(), store, waitingClock()) }
+                .getOrElse { tr("Approval unavailable. Use the PIN.") }
+            code.text.clear()
+            if (problem != null) code.error = problem
+            else {
+                dialog.dismiss()
+                MainActivity.settingsSaved()
+                toast(if (change is TimerApproval.Allow) tr("Allowed for {0}.", timerLabel(change.minutes)) else tr("Pause ended."))
+                if (screen == Screen.ALLOW) finish() else draw()
             }
         }
     }
 
     private fun approveHost(r: Request.Site) {
         if (!approval.enabled) return
-        val code = pinField("Authenticator code")
-        val dialog = settingsDialog().setTitle("Allow ${r.name}?").setView(column().apply {
+        val code = pinField(tr("Authenticator code"))
+        val body = column().apply {
             setPadding(dp(22), 0, dp(22), dp(6))
-            addView(text("Only this exact host will be added. Ask the partner to confirm this address before giving you the code.", 15f))
-            val helpers = Request.helpers(r)
-            if (helpers.isNotEmpty()) addView(optionNote(
-                "Also allows resources from " + helpers.joinToString(", ") { Settings.show(it) } + "."))
+            addView(text(tr("Only this exact host will be added. Ask the partner to confirm this address before giving you the code."), 15f))
+            showResources(r)
             addView(code)
-        }).setPositiveButton("Approve host", null).setNegativeButton("Cancel", null)
-            .setNeutralButton("Use PIN") { _, _ -> openScreen(Screen.REQUESTS) }.show()
+        }
+        val dialog = settingsDialog().setTitle(tr("Allow {0}?", r.name)).setView(ScrollView(this).apply { addView(body) })
+            .setPositiveButton(tr("Approve host"), null).setNegativeButton(tr("Cancel"), null)
+            .setNeutralButton(tr("Use PIN")) { _, _ -> openScreen(Screen.REQUESTS) }.show()
         adminDialogs.add(dialog)
         if (!approval.reserve(r.name)) code.error =
-            if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else "Wait for a fresh code."
+            if (ScheduleTime.read() == null) ScheduleTime.UNAVAILABLE else tr("Wait for a fresh code.")
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val problem = runCatching { approval.approve(r, code.text.toString(), store, waitingClock()) }
-                .getOrElse { "Approval unavailable. Use the PIN." }
+                .getOrElse { tr("Approval unavailable. Use the PIN.") }
             if (problem != null) { code.text.clear(); code.error = problem }
             else {
                 dialog.dismiss()
-                askNote = "Allowed ${r.name}."
+                askNote = tr("Allowed {0}.", r.name)
                 askNoteIsProblem = false
                 draw()
             }
@@ -1348,29 +1493,40 @@ class SettingsActivity : Activity() {
     private fun listSection(s: Settings): View {
         val box = column()
         val entries = s.orderedEntries(blocked = false, alphabetical = alphabetical(false))
-        val ask = actionRow(R.drawable.ic_request, "Ask for a site", "Request access to a site or page.") {
+        val ask = actionRow(R.drawable.ic_request, tr("Ask for a site"), tr("Request access to a site or page.")) {
             openScreen(Screen.ASK)
         }
         box.addView(if (unlocked) section(
-            actionRow(R.drawable.ic_allow, "Allow an address", "Add a domain or a single page") { addToAllowlist(s) },
+            actionRow(R.drawable.ic_allow, tr("Allow an address"), tr("Add a domain or a single page")) { addToAllowlist() },
             ask,
         ) else section(ask))
         box.addView(listTools())
+        if (s.allowUntil.isNotEmpty()) {
+            box.addView(heading(tr("Allowed temporarily")))
+            box.refreshAt(s.allowUntil.values.min())
+            for ((r, until) in s.allowUntil.entries.sortedBy { it.value }) {
+                val end = Ui.openingTime(this, until.atZone(ScheduleTime.zone).toLocalDateTime())
+                val menu = if (unlocked || s.userMayRemove || s.userMayBlock || approval.enabled) arrayOf(
+                    listMenu(tr("Timer options for {0} {1}", r.name, r.blockNote())) { grantOptions(s, r, until) }
+                ) else emptyArray()
+                box.addView(entryRow(r, tr("{0} · Until {1}", r.blockNote(), end), *menu))
+            }
+        }
         addListHeading(box, entries.size, blocked = false)
-        if (entries.isEmpty()) box.addView(empty("No sites or pages on the allowlist yet."))
+        if (entries.isEmpty() && s.allowUntil.isEmpty()) box.addView(empty(tr("No sites or pages on the allowlist yet.")))
         val limits = store.dailyLimits(s)
         val pauses = s.temporaryBlocks()
         pauses.values.minOrNull()?.let { box.refreshAt(it) }
         for (r in entries) {
             val key = r.listKey
             val note = when (r) {
-                is Request.Page -> pageNote(r.page)
+                is Request.Page -> if (r.isYouTubeEntry()) r.blockNote() else pageNote(r.page)
                 is Request.Site -> r.blockNote()
                 is Request.Extra -> r.note
             }
             val options = entryOptions(s, r, key)
             val remaining = limits?.remainingMinutes(s.hours[key])?.let { left ->
-                if (left == 0) "Daily limit reached" else "$left min left today"
+                if (left == 0) tr("Daily limit reached") else tr("{0} min left today", left)
             }
             val paused = pauses[r]?.let { pauseLabel(GroupPause(it)) }
             val summary = listOfNotNull(paused, note.takeIf { it.isNotEmpty() }, s.hours[key], remaining).joinToString(" · ")
@@ -1380,25 +1536,37 @@ class SettingsActivity : Activity() {
         return box
     }
 
-    private fun addToAllowlist(s: Settings) {
-        settingsDialog().setTitle("Add to allowlist")
-            .setItems(arrayOf("Domain", "Single page")) { _, which ->
+    private fun addToAllowlist() {
+        settingsDialog().setTitle(tr("Add to allowlist"))
+            .setItems(arrayOf(tr("Domain"), tr("Single page"))) { _, which ->
                 lateinit var dialog: AlertDialog
+                var minutes: Int? = null
                 fun add(r: Request) {
+                    if (!unlocked) return
+                    val fresh = store.list() ?: Settings.starter
+                    val duration = minutes
+                    if (r.isYouTubeEntry() && !fresh.explicitlyBlocks(r) && !fresh.covers(r)) {
+                        dialog.dismiss()
+                        reviewFiles(fresh, approval = r, initialMinutes = duration)
+                        return
+                    }
+                    val updated = if (duration == null) fresh.adding(r)
+                        else timedApproval(fresh, r, duration, authorized = unlocked) ?: return
                     dialog.dismiss()
-                    change(s, s.adding(r))
+                    change(fresh, updated)
                 }
                 val form = if (which == 0) adder("example.org", subdomainsByDefault = true) { add(Request.Site(it)) }
                 else pageAdder { add(Request.Page(it)) }
-                dialog = settingsDialog().setTitle(if (which == 0) "Add a domain" else "Add a single page")
+                dialog = settingsDialog().setTitle(if (which == 0) tr("Add a domain") else tr("Add a single page"))
                     .setView(column().apply {
                         setPadding(dp(22), dp(8), dp(22), dp(12))
                         addView(form)
-                    }).setNegativeButton("Cancel", null).show()
-            }.setNegativeButton("Cancel", null).show()
+                        if (store.tick(waitingClock()) == null) addView(durationButton(null) { minutes = it })
+                    }).setNegativeButton(tr("Cancel"), null).show()
+            }.setNegativeButton(tr("Cancel"), null).show()
     }
 
-    private fun accessStatus(s: Settings) = if (store.tick(waitingClock()) != null) "Allowlist only · first-install wait"
+    private fun accessStatus(s: Settings) = if (store.tick(waitingClock()) != null) tr("Allowlist only · first-install wait")
         else s.accessStatus(store.generalAccessPause(), limits = store.dailyLimits(s))
 
     /**
@@ -1407,12 +1575,12 @@ class SettingsActivity : Activity() {
      */
     private fun modeSection(s: Settings): View {
         val box = column()
-        box.addView(text("Right now: " + accessStatus(s), 17f).apply { setTypeface(typeface, Typeface.BOLD) })
-        box.addView(Ui.button(this, "Check an address", onClick = ::checkAddress))
+        box.addView(text(tr("Right now: ") + accessStatus(s), 17f).apply { setTypeface(typeface, Typeface.BOLD) })
+        box.addView(Ui.button(this, tr("Check an address"), onClick = ::checkAddress))
         val groupName = s.generalAccessGroup
         box.addView(choice(listOf(
-            "list" to "Allowlist only\nOnly sites and pages on the allowlist open.",
-            "scheduled" to "Scheduled general access\nOff-list sites also open during one time group's hours.",
+            "list" to tr("Allowlist only\nOnly sites and pages on the allowlist open."),
+            "scheduled" to tr("Scheduled general access\nOff-list sites also open during one time group's hours."),
         ), if (groupName == null) "list" else "scheduled") { v ->
             when {
                 v == "list" -> change(s, s.copy(generalAccessGroup = null))
@@ -1421,24 +1589,24 @@ class SettingsActivity : Activity() {
             }
         })
         if (groupName != null) {
-            box.addView(switch("Require the PIN for a manual resume", store.requireResumePin()) {
-                if (runCatching { store.setRequireResumePin(it) }.isFailure) toast("Couldn’t save the change.")
+            box.addView(switch(tr("Require the PIN for a manual resume"), store.requireResumePin()) {
+                if (runCatching { store.setRequireResumePin(it) }.isFailure) toast(tr("Couldn’t save the change."))
                 draw()
             })
-            box.addView(heading("Schedule"))
+            box.addView(heading(tr("Schedule")))
             s.group(groupName)?.let { group ->
-                val limit = group.activeLimit?.let { "${it.minutes} min/day shared with assigned sites" }
+                val limit = group.activeLimit?.let { tr("{0} min/day shared with assigned sites", it.minutes) }
                 val note = (group.windows.map(::windowLabel) + listOfNotNull(limit)).joinToString("\n")
                 box.addView(row(groupName, note,
-                    Ui.button(this, "Change") { pickGeneralGroup(s, groupName) }.apply { contentDescription = "Change the general access time group" }))
+                    Ui.button(this, tr("Change")) { pickGeneralGroup(s, groupName) }.apply { contentDescription = tr("Change the general access time group") }))
                 box.addView(pauseControls(group) { draw() })
             }
         }
-        box.addView(Ui.foldText(this, "What still applies", "In either mode, blocks always win, and an entry with its own " +
-            "hours opens only during them. " +
-            (if (store.tick(waitingClock()) != null) "Off-list sites never open during the first ${Waiting.HOURS} hours. " else "") +
-            "When general access " +
-            "ends, pages that lose access close and their sound stops."))
+        box.addView(Ui.foldText(this, tr("What still applies"), tr("In either mode, blocks always win, and an entry with its own " +
+            "hours opens only during them. ") +
+            (if (store.tick(waitingClock()) != null) tr("Off-list sites never open during the first {0} hours. ", Waiting.HOURS) else "") +
+            tr("When general access ") +
+            tr("ends, pages that lose access close and their sound stops.")))
         return box
     }
 
@@ -1455,7 +1623,7 @@ class SettingsActivity : Activity() {
             else Reminders.confirmBox(this, SafeBrowsing.SETTING).apply { isChecked = true }
         var going = false
         val dialog = settingsDialog()
-            .setTitle("Turn on general access?")
+            .setTitle(tr("Turn on general access?"))
             .setView(ScrollView(this).apply {
                 addView(column().apply {
                     setPadding(dp(22), dp(8), dp(22), dp(4))
@@ -1465,12 +1633,12 @@ class SettingsActivity : Activity() {
                         addView(text(SafeBrowsing.WITH_GENERAL_ACCESS, 15f).apply { setTextColor(Ui.GREY) },
                             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
                         addView(box)
-                        addView(Ui.foldText(this@SettingsActivity, "What it shares", SafeBrowsing.SETTING_NOTE.substringAfter("\n\n")))
+                        addView(Ui.foldText(this@SettingsActivity, tr("What it shares"), SafeBrowsing.SETTING_NOTE.substringAfter("\n\n")))
                     }
                 })
             })
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Continue") { _, _ ->
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Continue")) { _, _ ->
                 going = true
                 then(safeBrowsing?.isChecked == false)
             }
@@ -1483,36 +1651,36 @@ class SettingsActivity : Activity() {
         val now = ScheduleTime.now()
         if (now == null) {
             addView(optionNote(ScheduleTime.UNAVAILABLE))
-            addView(Ui.button(this@SettingsActivity, "Pause until PIN entry") { confirmPinPause() })
+            addView(Ui.button(this@SettingsActivity, tr("Pause until PIN entry")) { confirmPinPause() })
             return@apply
         }
         val pause = store.generalAccessPause().takeIf { it.activeAt(now.toInstant()) } ?: GeneralAccessPause.None
         if (pause == GeneralAccessPause.None && group.pausedAt(now)) {
             val groupPause = group.pause ?: return@apply
-            addView(destination(group.name, pauseLabel(groupPause) + " · Block list") { openScreen(Screen.BLOCK_LIST) })
+            addView(destination(group.name, pauseLabel(groupPause) + tr(" · Block list")) { openScreen(Screen.BLOCK_LIST) })
             groupPause.until?.let { refreshAt(it) }
             return@apply
         }
         fun action(label: String, note: String, click: () -> Unit) = addView(destination(label, note, click))
-        fun pinOption() = action("Pause until PIN entry", "Only the allowlist opens until someone enters the PIN.") {
+        fun pinOption() = action(tr("Pause until PIN entry"), tr("Only the allowlist opens until someone enters the PIN.")) {
             confirmPinPause()
         }
         when (pause) {
-            GeneralAccessPause.None -> action("Pause general access", "") {
+            GeneralAccessPause.None -> action(tr("Pause general access"), "") {
                 choosePause(group, saved)
             }
             is GeneralAccessPause.UntilOpening -> {
                 val local = pause.opening.atZone(now.zone).toLocalDateTime()
-                addView(text("General access is paused. " + Ui.nextOpening(this@SettingsActivity, local), 15f))
+                addView(text(tr("General access is paused. ") + Ui.nextOpening(this@SettingsActivity, local), 15f))
                 pinOption()
             }
-            GeneralAccessPause.UntilPin -> action("Enter PIN to resume schedule", "General access stays off until the PIN is entered.") {
+            GeneralAccessPause.UntilPin -> action(tr("Enter PIN to resume schedule"), tr("General access stays off until the PIN is entered.")) {
                 unlocked = false
                 openScreen(Screen.MODE)
             }
             GeneralAccessPause.Manual -> {
                 val needsPin = store.requireResumePin() && !unlocked
-                action("Resume scheduled access", if (needsPin) "PIN required" else "Return to the saved hours.") {
+                action(tr("Resume scheduled access"), if (needsPin) tr("PIN required") else tr("Return to the saved hours.")) {
                     if (store.requireResumePin() && !unlocked) openScreen(Screen.MODE)
                     else if (store.generalAccessPause() == GeneralAccessPause.Manual) savePause(GeneralAccessPause.None, saved)
                     else draw()
@@ -1549,13 +1717,13 @@ class SettingsActivity : Activity() {
         val confirming = confirmOpening != null
         val body = column().apply {
             setPadding(dp(22), dp(8), dp(22), dp(4))
-            addView(text(if (confirming) "General access will resume automatically at the next opening, without a PIN."
-                else "Only the allowlist will open. Your schedule stays saved.", 16f))
+            addView(text(if (confirming) tr("General access will resume automatically at the next opening, without a PIN.")
+                else tr("Only the allowlist will open. Your schedule stays saved."), 16f))
         }
-        val dialog = settingsDialog().setTitle(if (confirming) "Resume at the next opening?" else "Pause general access")
-            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton("Cancel", null).create()
+        val dialog = settingsDialog().setTitle(if (confirming) tr("Resume at the next opening?") else tr("Pause general access"))
+            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton(tr("Cancel"), null).create()
         if (opening != null) body.addView(destination(
-            if (confirming) "Yes, pause until then" else "Pause until next opening", Ui.nextOpening(this, opening.toLocalDateTime())
+            if (confirming) tr("Yes, pause until then") else tr("Pause until next opening"), Ui.nextOpening(this, opening.toLocalDateTime())
         ) {
             dialog.dismiss()
             if (!confirming) {
@@ -1570,13 +1738,13 @@ class SettingsActivity : Activity() {
             }
             savePause(GeneralAccessPause.UntilOpening(opening.toInstant()), saved)
         })
-        body.addView(destination(if (confirming) "Require PIN instead" else "Pause until PIN entry",
-            "Keep future openings paused until someone enters the PIN.") {
+        body.addView(destination(if (confirming) tr("Require PIN instead") else tr("Pause until PIN entry"),
+            tr("Keep future openings paused until someone enters the PIN.")) {
             dialog.dismiss()
             savePause(GeneralAccessPause.UntilPin, ::finish)
         })
         if (!confirming && !store.requireResumePin()) body.addView(destination(
-            "Pause until manually resumed", "Anyone can resume the saved schedule."
+            tr("Pause until manually resumed"), tr("Anyone can resume the saved schedule.")
         ) {
             dialog.dismiss()
             if (store.requireResumePin()) draw() else savePause(GeneralAccessPause.Manual, saved)
@@ -1585,22 +1753,22 @@ class SettingsActivity : Activity() {
     }
 
     private fun confirmPinPause() {
-        settingsDialog().setTitle("Keep general access off until PIN entry?")
-            .setMessage("Only the allowlist will open, even during scheduled hours. The next time someone enters the correct PIN, the saved schedule will resume.")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Pause until PIN entry") { _, _ -> savePause(GeneralAccessPause.UntilPin, ::finish) }
+        settingsDialog().setTitle(tr("Keep general access off until PIN entry?"))
+            .setMessage(tr("Only the allowlist will open, even during scheduled hours. The next time someone enters the correct PIN, the saved schedule will resume."))
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Pause until PIN entry")) { _, _ -> savePause(GeneralAccessPause.UntilPin, ::finish) }
             .show()
     }
 
     private fun savePause(pause: GeneralAccessPause, saved: () -> Unit) {
         try {
             if (!store.setGeneralAccessPause(pause)) {
-                toast("General access is paused until the PIN is entered.")
+                toast(tr("General access is paused until the PIN is entered."))
                 draw()
                 return
             }
         } catch (_: Exception) {
-            toast("Couldn't save the change.")
+            toast(tr("Couldn't save the change."))
             return
         }
         MainActivity.settingsSaved()
@@ -1608,24 +1776,24 @@ class SettingsActivity : Activity() {
     }
 
     private fun checkAddress() {
-        val field = field(getString(R.string.website_address))
+        val field = field(uiString(R.string.website_address))
         val result = text("", 15f)
-        val dialog = settingsDialog().setTitle("Check an address")
+        val dialog = settingsDialog().setTitle(tr("Check an address"))
             .setView(column().apply {
                 setPadding(dp(22), dp(4), dp(22), dp(8))
                 addView(field)
                 addView(result)
-            }).setNegativeButton("Close", null).setPositiveButton("Check", null).show()
+            }).setNegativeButton(tr("Close"), null).setPositiveButton(tr("Check"), null).show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val address = Allowlist.parseAddress(field.text.toString())
             if (address == null) {
-                field.error = "Enter a web address"
+                field.error = tr("Enter a web address")
                 return@setOnClickListener
             }
             val policy = currentPolicy()
             val explanation = policy.pageProblem(address.url)
             val next = policy.nextOpening(address.url)?.let { Ui.nextOpening(this, it) }
-            result.text = listOfNotNull(explanation ?: "Allowed now.", next).joinToString("\n")
+            result.text = listOfNotNull(explanation ?: tr("Allowed now."), next).joinToString("\n")
         }
     }
 
@@ -1647,15 +1815,15 @@ class SettingsActivity : Activity() {
         }
         val names = schedules.map { group ->
             group.name + "\n" + group.windows.joinToString("; ", transform = ::windowLabel) +
-                (group.activeLimit?.let { "\n${it.minutes} min/day shared with assigned sites" } ?: "")
+                (group.activeLimit?.let { tr("\n{0} min/day shared with assigned sites", it.minutes) } ?: "")
         }
-        settingsDialog().setTitle("General access hours")
+        settingsDialog().setTitle(tr("General access hours"))
             .setSingleChoiceItems(names.toTypedArray(), schedules.indexOfFirst { it.name == current }) { dialog, which ->
                 dialog.dismiss()
                 change(s, schedule(s, schedules[which]), beforeSave = ::commitSchedule)
-            }.setNeutralButton("New time group") { _, _ ->
+            }.setNeutralButton(tr("New time group")) { _, _ ->
                 editGroup(s, onCancel = { draw() }, beforeSave = ::commitSchedule, assign = ::schedule)
-            }.setNegativeButton("Cancel") { _, _ -> draw() }
+            }.setNegativeButton(tr("Cancel")) { _, _ -> draw() }
             .setOnCancelListener { draw() }
             .show()
     }
@@ -1663,58 +1831,71 @@ class SettingsActivity : Activity() {
     /** Hosts allowed for parts of pages, the switches, and CAPTCHA checks. */
     private fun rulesSection(s: Settings): View {
         val box = column()
-        box.addView(heading("YouTube"))
-        box.addView(switch("Hide comments, Shorts and recommendations", s.youtubeFocus) {
-            change(s, s.copy(youtubeFocus = it))
-        })
-        box.addView(text("Search, subscriptions and channel pages stay available.", 14f).apply { setTextColor(Ui.GREY) })
-        val subNote = { e: Entry -> if (e.subdomains) "and its subdomains" else "" }
-        box.addView(heading("Also allow, for pictures, scripts and styles only"))
-        box.addView(text("Hosts here never open as pages, not even inside another page.", 15f))
-        box.addView(Ui.foldText(this, "More", "Some sites load their icons, fonts or audio from another site. " +
-            "List those here so the listed pages look and work right."))
-        if (s.alsoAllow.isEmpty()) box.addView(empty("None."))
+        val visibility = if (s.youtubeFocus) tr("hidden") else tr("shown")
+        box.addView(section(destination(tr("YouTube permissions"),
+            tr("Shorts, comments and recommendations {0} · Review playback, pictures and search", visibility)) {
+            reviewFiles(s)
+        }))
+        val subNote = { e: Entry -> if (e.subdomains) tr("and its subdomains") else "" }
+        box.addView(heading(tr("Also allow, for pictures, scripts and styles only")))
+        box.addView(text(tr("Hosts here never open as pages, not even inside another page."), 15f))
+        box.addView(Ui.foldText(this, tr("More"), tr("Some sites load their icons, fonts or audio from another site. " +
+            "List those here so the listed pages look and work right.")))
+        if (s.alsoAllow.isEmpty()) box.addView(empty(tr("None.")))
         for (e in s.alsoAllow) box.addView(row(e.host, subNote(e), removeButton(e.host) { change(s, s.copy(alsoAllow = s.alsoAllow - e)) }))
         box.addView(adder("cdn.example.net", subdomainsByDefault = false) { e -> if (e !in s.alsoAllow) change(s, s.copy(alsoAllow = s.alsoAllow + e)) })
 
-        box.addView(heading("Switches"))
-        box.addView(switch("Block pictures, scripts and styles from other sites", s.blockOtherSites) { change(s, s.copy(blockOtherSites = it)) })
-        box.addView(Ui.foldText(this, "What this does", "Outside general access hours, turning this off lets listed pages " +
+        box.addView(heading(tr("Protected video and music")))
+        box.addView(text(tr("Films, shows and music protected against copying play only on the sites here. " +
+            "This doesn’t open a site. The allowlist, blocks and time limits still decide that."), 15f))
+        box.addView(Ui.foldText(this, tr("More"), tr("Services such as Prime Video, Netflix and Spotify use Widevine, a Google part " +
+            "of Android. Allowing a site can open everything in its catalogue, so check the maturity settings of its account first. " +
+            "Each site here gets its own random playback identifier, erased when you clear site data. Android may contact Google to set it up. " +
+            "It isn’t available in temporary tabs.")))
+        if (s.protectedVideo.isEmpty()) box.addView(empty(tr("None.")))
+        for (e in s.protectedVideo.keys) box.addView(row(e.host, subNote(e), removeButton(e.host) { change(s, s.withoutProtectedVideo(e)) }))
+        box.addView(adder("example.org", subdomainsByDefault = true) { e -> change(s, s.allowingProtectedVideo(ProtectedVideo.typed(e), today())) })
+
+        box.addView(heading(tr("Switches")))
+        box.addView(switch(tr("Block pictures, scripts and styles from other sites"), s.blockOtherSites) { change(s, s.copy(blockOtherSites = it)) })
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Outside general access hours, turning this off lets listed pages " +
             "show pictures and run scripts from other hosts. A page shown inside a listed page still has to be on the list. " +
-            "Blocks and hours still apply."))
-        box.addView(switch("Let listed sites open files you choose from this phone", s.allowFiles) { change(s, s.copy(allowFiles = it)) })
-        box.addView(Ui.foldText(this, "What this does", "For pages that open a PDF or picture from " +
-            "the phone, such as a study tool or a card shuffler. You choose the file in Android's file picker; the page can't look around by itself."))
+            "Blocks and hours still apply.")))
+        box.addView(switch(tr("Let listed sites open files you choose from this phone"), s.allowFiles) { change(s, s.copy(allowFiles = it)) })
+        box.addView(Ui.foldText(this, tr("What this does"), tr("For pages that open a PDF or picture from " +
+            "the phone, such as a study tool or a card shuffler. You choose the file in Android's file picker; the page can't look around by itself.")))
         box.addView(switch(DOWNLOADS_SWITCH, store.webDownloadsEnabled()) {
             if (runCatching { store.setWebDownloadsEnabled(it) }.isFailure) {
-                toast("Couldn’t save the change.")
+                toast(tr("Couldn’t save the change."))
                 draw()
             } else if (!it) MainActivity.settingsSaved()
         })
-        box.addView(Ui.foldText(this, "What this does", "$DOWNLOADS_NOTE You can also open Downloads from the menu. Sites that open only during general access can't download."))
-        box.addView(switch("Allow removing sites without the PIN", s.userMayRemove) { change(s, s.copy(userMayRemove = it)) })
-        box.addView(Ui.foldText(this, "What this does", "Anyone using the phone can take sites and pages off the " +
+        box.addView(Ui.foldText(this, tr("What this does"), tr("{0} You can also open Downloads from the menu. Sites that open only during general access can't download.", DOWNLOADS_NOTE)))
+        box.addView(switch(tr("Allow removing sites without the PIN"), s.userMayRemove) { change(s, s.copy(userMayRemove = it)) })
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Anyone using the phone can take sites and pages off the " +
             "allowlist when this is on. Removing a limit that could still apply through another rule needs the PIN. " +
-            "Only the PIN can add entries back."))
-        box.addView(switch("Allow blocking sites and pausing groups without the PIN", s.userMayBlock) {
+            "Adding access back needs your trusted partner’s approval.")))
+        box.addView(switch(tr("Allow blocking sites and pausing groups without the PIN"), s.userMayBlock) {
             change(s, s.copy(userMayBlock = it))
         })
-        box.addView(Ui.foldText(this, "What this does", "Anyone using the phone can pause or block sites and pages, even on the allowlist. " +
-            "The block wins. Ending it early requires the PIN."))
-        box.addView(switch("Show pictures", s.loadPictures) { change(s, s.copy(loadPictures = it)) })
-        box.addView(Ui.foldText(this, "What this does", "Off: pages show text only. No pictures load on any site, " +
-            "which removes the most common way unwanted things reach the screen. Turning pictures back on needs the PIN."))
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Anyone using the phone can pause or block sites and pages, even on the allowlist. " +
+            "Blocks take priority. ") + if (approval.enabled)
+                tr("A paired code or the PIN can end an address pause early. Permanent blocks and group pauses need the PIN.")
+            else tr("Ending a block or pause early requires the PIN.")))
+        box.addView(switch(tr("Show pictures"), s.loadPictures) { change(s, s.copy(loadPictures = it)) })
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Off: pages show text only. No pictures load on any site, " +
+            "which removes the most common way unwanted things reach the screen. Turning pictures back on needs the PIN.")))
 
-        box.addView(heading("CAPTCHA checks"))
-        box.addView(text("Some sites ask you to prove you're not a robot before you can sign in or send a form. " +
-            "Each check sends information about your visit to the company that runs it.", 15f))
-        for (c in Captcha.values()) box.addView(switch("${c.label} (sends data to ${c.company})", c in s.captcha) { on ->
+        box.addView(heading(tr("CAPTCHA checks")))
+        box.addView(text(tr("Some sites ask you to prove you're not a robot before you can sign in or send a form. " +
+            "Each check sends information about your visit to the company that runs it."), 15f))
+        for (c in Captcha.values()) box.addView(switch(tr("{0} (sends data to {1})", c.label, c.company), c in s.captcha) { on ->
             change(s, s.copy(captcha = if (on) s.captcha + c else s.captcha - c))
         })
-        box.addView(Ui.foldText(this, "What this does", Ui.menuReference(this, "A switch lets only that check load, inside any page on the " +
+        box.addView(Ui.foldText(this, tr("What this does"), Ui.menuReference(this, tr("A switch lets only that check load, inside any page on the " +
             "list, and nothing else from that company. It can never open as a page. Google's check is limited to its " +
             "/recaptcha/ addresses, not the rest of google.com. To see whether a page needs one, open it and use " +
-            "⋮ › Blocked.", 15f)))
+            "⋮ › Blocked."), 15f)))
 
         return box
     }
@@ -1724,21 +1905,21 @@ class SettingsActivity : Activity() {
         choosingPin = true
         // The form has its own Back button. Return to the PIN screen before leaving the result.
         if (backToSearch()) backBar.visibility = View.GONE
-        val first = pinField("New PIN (4 to 8 digits)")
-        val second = pinField("The same PIN again")
+        val first = pinField(tr("New PIN (4 to 8 digits)"))
+        val second = pinField(tr("The same PIN again"))
         val status = text("", 15f).apply { setTextColor(Ui.RED) }
-        val save = Ui.button(this, "Set PIN", strong = true) {}
+        val save = Ui.button(this, tr("Set PIN"), strong = true) {}
         save.setOnClickListener {
             val a = first.text.toString()
             when {
-                !Pin.valid(a) -> status.text = "The PIN must be 4 to 8 digits."
-                a != second.text.toString() -> status.text = "The two PINs are different."
+                !Pin.valid(a) -> status.text = tr("The PIN must be 4 to 8 digits.")
+                a != second.text.toString() -> status.text = tr("The two PINs are different.")
                 else -> {
                     save.isEnabled = false
                     thread {
                         val changing = store.pin() != null
                         store.save(Pin.create(a))
-                        if (changing) store.review.changed("Admin PIN changed")
+                        if (changing) store.review.changed(tr("Admin PIN changed"))
                         runOnUiThread {
                             if (isFinishing || isDestroyed || !choosingPin || !save.isAttachedToWindow) return@runOnUiThread
                             choosingPin = false
@@ -1749,13 +1930,13 @@ class SettingsActivity : Activity() {
             }
         }
         show(
-            title(if (firstTime) "Choose a PIN" else "Change the PIN"),
+            title(if (firstTime) tr("Choose a PIN") else tr("Change the PIN")),
             text(
                 if (firstTime) PIN_SETUP_NOTE
-                else "The old PIN stops working when you set the new one.", 16f
+                else tr("The old PIN stops working when you set the new one."), 16f
             ),
             first, second, status, save,
-            Ui.button(this, "Back") { goBack() },
+            Ui.button(this, tr("Back")) { goBack() },
         )
         first.requestFocus()
     }
@@ -1765,9 +1946,9 @@ class SettingsActivity : Activity() {
     private fun suggestSection(list: Settings?): View {
         val box = column()
         box.addView(text(if (approval.enabled)
-            "Your trusted partner can approve one exact host with a code. Pages, subdomains and extra permissions require the PIN."
-            else "Request a site or page for your allowlist. Adding it requires the PIN.", 15f))
-        val field = field("example.org, or a page's address").apply { imeOptions = EditorInfo.IME_ACTION_GO }
+            tr("A code can approve an exact host or a timed site or page. Permanent pages, subdomains and extra permissions require the PIN.")
+            else tr("Request a site or page for your allowlist. Adding it requires the PIN."), 15f))
+        val field = field(tr("example.org, or a page's address")).apply { imeOptions = EditorInfo.IME_ACTION_GO }
         fun ask() {
             val t = field.text.toString().trim()
             if (t.isEmpty()) return
@@ -1775,12 +1956,12 @@ class SettingsActivity : Activity() {
             val asked = store.requests()
             askNoteIsProblem = true
             askNote = when {
-                r == null -> "“$t” isn't a site name (like example.org) or a page's address."
+                r == null -> tr("“{0}” isn't a site name (like example.org) or a page's address.", t)
                 Request.problem(r, asked, list) != null -> Request.problem(r, asked, list)!!
                 else -> {
                     RequestForm.show(this, store, r, "") { issue ->
                         askNoteIsProblem = issue != null
-                        askNote = issue ?: "Requested ${r.name}."
+                        askNote = issue ?: tr("Requested {0}.", r.name)
                         draw()
                     }
                     return
@@ -1792,23 +1973,39 @@ class SettingsActivity : Activity() {
         box.addView(LinearLayout(this).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(field, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f).apply { marginEnd = dp(8) })
-            addView(Ui.button(this@SettingsActivity, "Ask") { ask() })
+            addView(Ui.button(this@SettingsActivity, tr("Ask")) { ask() })
         })
         if (askNote.isNotEmpty()) box.addView(text(askNote, 14f).apply { setTextColor(if (askNoteIsProblem) Ui.RED else Ui.GREY) })
-        if (unlocked) box.addView(text("Approve or decline requests under Admin › Requests.", 14f).apply { setTextColor(Ui.GREY) })
+        if (unlocked) box.addView(text(tr("Approve or decline requests under Admin › Requests."), 14f).apply { setTextColor(Ui.GREY) })
 
         val requests = store.requests()
         val rows = column()
-        if (requests.isEmpty()) rows.addView(empty("None waiting."))
+        if (requests.isEmpty()) rows.addView(empty(tr("None waiting.")))
         requestList(rows, requests) { r -> listOfNotNull<View>(
-            if (approval.enabled && r is Request.Site && list != null && Totp.exact(r, requests, list) != null)
-                Ui.button(this, "PIN or code") { approveHost(r) } else null,
-            Ui.button(this, "Withdraw") {
+            if (approval.enabled && r !is Request.Extra && list != null && !list.explicitlyBlocks(r) &&
+                (store.pending() == null || Totp.exact(r, requests, list) != null))
+                Ui.button(this, tr("PIN or code")) {
+                    val options = buildList<Pair<String, () -> Unit>> {
+                        add(tr("Use PIN") to { openScreen(Screen.REQUESTS) })
+                        if (store.pending() == null) add(tr("Allow with a timer") to {
+                            chooseDuration(tr("Allow {0} for", r.name), null) { minutes ->
+                                if (minutes != null && r in store.requests())
+                                    confirmTimerCode(TimerApproval.Allow(r, minutes, list.allowUntil[r]))
+                            }
+                        })
+                        if (r is Request.Site && Totp.exact(r, requests, list) != null)
+                            add(tr("Allow exact host without a timer") to { approveHost(r) })
+                    }
+                    settingsDialog().setTitle(r.name).setItems(options.map { it.first }.toTypedArray()) { _, i ->
+                        options[i].second()
+                    }.setNegativeButton(tr("Cancel"), null).show()
+                } else null,
+            Ui.button(this, tr("Withdraw")) {
                 store.saveRequests(store.requests() - r)
                 askNote = ""
                 draw()
-            }.apply { contentDescription = "Withdraw ${r.name} ${r.note}" }).toTypedArray() }
-        box.addView(heading("Waiting (${requests.size})"))
+            }.apply { contentDescription = tr("Withdraw {0} {1}", r.name, r.note) }).toTypedArray() }
+        box.addView(heading(tr("Waiting ({0})", requests.size)))
         box.addView(rows)
         return box
     }
@@ -1817,10 +2014,10 @@ class SettingsActivity : Activity() {
 
     private fun requestsSection(list: Settings?): View {
         val box = column()
-        box.addView(text("Check the address before approving. The person asking can supply a title and reason. Visit opens a read-only preview using the phone’s DNS.", 15f))
+        box.addView(text(tr("Check the address before approving. The person asking can supply a title and reason. Visit opens a read-only preview using the phone’s DNS."), 15f))
         val s = list ?: Settings.starter
         val requests = store.requests()
-        if (requests.isEmpty()) box.addView(empty("None waiting."))
+        if (requests.isEmpty()) box.addView(empty(tr("None waiting.")))
         val active = activeList()
         val issues = requests.mapNotNull { r ->
             val url = r.reviewUrl ?: return@mapNotNull null
@@ -1830,25 +2027,34 @@ class SettingsActivity : Activity() {
         issues.values.mapNotNull { it.until }.minOrNull()?.let { box.refreshAt(it) }
         run {
             requestList(box, requests, issues) { r -> listOfNotNull<View>(
-                Ui.button(this, "Approve", strong = true) {
-                    if (s.explicitlyBlocks(r)) toast("This address is blocked. Remove the permanent block before approving.")
-                    else {
+                Ui.button(this, tr("Approve"), strong = true) {
+                    fun approve(minutes: Int?) {
+                        if (!unlocked || screen != Screen.REQUESTS || r !in store.requests()) return
+                        val fresh = store.list() ?: Settings.starter
+                        if (fresh.explicitlyBlocks(r)) return toast(tr("This address is blocked. Remove the permanent block before approving."))
+                        val updated = if (minutes == null) fresh.adding(r)
+                            else timedApproval(fresh, r, minutes, authorized = unlocked) ?: return
                         store.saveRequests(store.requests() - r)
-                        change(s, s.adding(r))
+                        change(fresh, updated)
                     }
-                }.apply { contentDescription = "Approve ${r.name} ${r.note}" },
+                    if (r.isYouTubeEntry() && !s.explicitlyBlocks(r))
+                        reviewFiles(s, approval = r, queued = true)
+                    else if (r !is Request.Extra && !s.explicitlyBlocks(r) && store.tick(waitingClock()) == null)
+                        chooseDuration(tr("Allow {0}", r.name), tr("Add without a timer"), ::approve)
+                    else approve(null)
+                }.apply { contentDescription = tr("Approve {0} {1}", r.name, r.note) },
                 r.reviewUrl?.takeIf { r !in issues }?.let {
-                    Ui.button(this, "Visit") {
+                    Ui.button(this, tr("Visit")) {
                         if (unlocked && screen == Screen.REQUESTS) {
                             RequestVisit(this, r, store, { unlocked && screen == Screen.REQUESTS && !isFinishing },
                                 { draw() }).also { visit -> adminDialogs.add(visit); visit.visit() }
                         }
-                    }.apply { contentDescription = "Visit ${r.name} in read-only mode" }
+                    }.apply { contentDescription = tr("Visit {0} in read-only mode", r.name) }
                 },
-                Ui.button(this, "Decline") {
+                Ui.button(this, tr("Decline")) {
                     store.saveRequests(store.requests() - r)
                     draw()
-                }.apply { contentDescription = "Decline ${r.name} ${r.note}" },
+                }.apply { contentDescription = tr("Decline {0} {1}", r.name, r.note) },
             ).toTypedArray() }
         }
         return box
@@ -1865,8 +2071,8 @@ class SettingsActivity : Activity() {
     }
 
     private fun listTools(resume: Boolean = false): View {
-        val backup = listTool("Backup", R.drawable.ic_backup) { openScreen(Screen.COPIES) }
-        val access = if (!unlocked) unlockButton(resume) else text("Admin unlocked", 14f).apply {
+        val backup = listTool(tr("Backup"), R.drawable.ic_backup) { openScreen(Screen.COPIES) }
+        val access = if (!unlocked) unlockButton(resume) else text(tr("Admin unlocked"), 14f).apply {
             setTextColor(Ui.GREY)
         }
         return Ui.endOfLine(this, access, backup, maxEndFraction = .46f)
@@ -1880,13 +2086,13 @@ class SettingsActivity : Activity() {
 
     private fun savedListsSection(): View {
         val box = column()
-        box.addView(text("Changes in Settings are saved as you make them. A list backup includes both the Allowlist " +
-            "and the Block list, along with schedules and pending requests, including titles and reasons. Keep the file private.", 15f))
+        box.addView(text(tr("Changes in Settings are saved as you make them. A list backup includes both the Allowlist " +
+            "and the Block list, along with schedules and pending requests, including titles and reasons. Temporary permissions stay on this device. Keep the file private."), 15f))
         // Bookmarks go in the copy unless this is unticked: a backup restored on a new phone, or after
         // reinstalling for a forgotten PIN, shouldn't lose them. Remembered for next time.
         val saved = store.bookmarks()
         if (saved.isNotEmpty()) box.addView(CheckBox(this).apply {
-            text = "Include bookmarks (${saved.size})"
+            text = tr("Include bookmarks ({0})", saved.size)
             textSize = 16f
             setTextColor(Ui.INK)
             minHeight = dp(48)
@@ -1895,31 +2101,27 @@ class SettingsActivity : Activity() {
                 Ui.prefs(this@SettingsActivity).edit().putBoolean(BACKUP_BOOKMARKS, on).apply()
             }
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
-        box.addView(Ui.button(this, "Export a copy (.md)") {
+        box.addView(Ui.button(this, tr("Export a copy (.md)")) {
             if (store.settings() == null && store.pending() == null && store.requests().isEmpty() && backupBookmarks().isEmpty())
-                toast("There's no list to export yet.")
+                toast(tr("There's no list to export yet."))
             else pickFile(SAVE)
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(if (saved.isEmpty()) 12 else 4) })
         // Authorize the import after the system picker returns, once for the selected copy.
-        box.addView(Ui.button(this, "Import a copy (.md)") {
+        box.addView(Ui.button(this, tr("Import a copy (.md)")) {
             pickFile(LOAD)
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (saveNote.isNotEmpty()) box.addView(text(saveNote, 14f).apply { setTextColor(Ui.GREY) })
-        box.addView(Ui.foldText(this, "If the PIN is forgotten", if (!BuildConfig.WAIT_ON_FRESH_INSTALL)
-            "Ask your trusted partner for the PIN. Keep a backup of the lists and keep the PIN somewhere safe. " +
-            "A backup can restore your lists."
-            else "Export a copy here first. Then remove the browser and " +
-            "install it again: the first ${Waiting.HOURS} hours start over, and only the starting list opens until they're up. " +
-            "Come back here, tap Import a copy, choose a new PIN, and pick the file. Your list opens when " +
-            "the ${Waiting.HOURS} hours are up.\n\nBetter still, ask your trusted partner to write the PIN down " +
-            "and keep it somewhere safe."))
+        box.addView(Ui.foldText(this, tr("If the PIN is forgotten"), if (!BuildConfig.WAIT_ON_FRESH_INSTALL)
+            tr("Ask your trusted partner for the PIN. Keep a backup of the lists and keep the PIN somewhere safe. " +
+            "A backup can restore your lists.")
+            else tr("Export a copy here first. Then remove the browser and install it again: the first {0} hours start over, and only the starting list opens until they're up. Come back here, tap Import a copy, choose a new PIN, and pick the file. Your list opens when the {1} hours are up.\n\nBetter still, ask your trusted partner to write the PIN down and keep it somewhere safe.", Waiting.HOURS, Waiting.HOURS)))
         return box
     }
 
     private fun confirmRemove(r: Request) {
-        settingsDialog().setTitle("Remove ${r.name}?")
-            .setMessage("This entry will be taken off the list. Another matching allow rule can still apply.")
-            .setNegativeButton("Cancel", null).setPositiveButton("Remove") { _, _ ->
+        settingsDialog().setTitle(tr("Remove {0}?", r.name))
+            .setMessage(tr("This entry will be taken off the list. Another matching allow rule can still apply."))
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Remove")) { _, _ ->
                 val now = store.list() ?: Settings.starter
                 if (!unlocked && !now.canRemoveWithoutPin(r)) return@setPositiveButton
                 change(now, now.withoutAllow(r))
@@ -1931,14 +2133,14 @@ class SettingsActivity : Activity() {
 
     private fun sortButton(blocked: Boolean): View {
         val selected = if (alphabetical(blocked)) 1 else 0
-        val choices = arrayOf("Date added", "A–Z")
-        return Ui.button(this, "Sort · ${choices[selected]}") {
-            settingsDialog().setTitle("Sort by")
+        val choices = arrayOf(tr("Date added"), "A–Z")
+        return Ui.button(this, tr("Sort · {0}", choices[selected])) {
+            settingsDialog().setTitle(tr("Sort by"))
                 .setSingleChoiceItems(choices, selected) { dialog, which ->
                     Ui.prefs(this).edit().putBoolean(if (blocked) "block-sort-a-z" else "allow-sort-a-z", which == 1).apply()
                     dialog.dismiss()
                     draw(resetScroll = true)
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         }.apply {
             textSize = 14f
             setTextColor(Ui.BLUE)
@@ -1951,14 +2153,14 @@ class SettingsActivity : Activity() {
 
     private fun addListHeading(box: LinearLayout, size: Int, blocked: Boolean) {
         if (size == 0) return
-        val label = if (blocked) "Blocked" else "Allowed"
+        val label = if (blocked) tr("Blocked") else tr("Allowed")
         val folded = blocked && !unlocked && !showBlockedAddresses
         val title = if (blocked && !unlocked) Ui.foldHead(this, Ui.INK).apply {
             textSize = 17f
             setTypeface(typeface, Typeface.BOLD)
-            val count = count(size, "blocked address", "blocked addresses")
-            Ui.showFold(this, if (folded) "Show $count" else "$label · $size", !folded,
-                spoken = if (folded) "Show $count" else "Hide $count")
+            val count = count(size, tr("blocked address"), tr("blocked addresses"))
+            Ui.showFold(this, if (folded) tr("Show {0}", count) else "$label · $size", !folded,
+                spoken = if (folded) tr("Show {0}", count) else tr("Hide {0}", count))
             background = Ui.rowPress(context)
             setOnClickListener {
                 showBlockedAddresses = !showBlockedAddresses
@@ -1979,7 +2181,7 @@ class SettingsActivity : Activity() {
     }
 
     private fun entryLabel(r: Request): CharSequence = if (r is Request.Page) {
-        android.text.SpannableString("Page · ${r.name}").apply {
+        android.text.SpannableString(tr("Page · {0}", r.name)).apply {
             setSpan(android.text.style.ForegroundColorSpan(Ui.GREEN), 0, 4, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
         }
     } else r.name
@@ -1995,11 +2197,14 @@ class SettingsActivity : Activity() {
             setPadding(dp(10), dp(4), dp(10), dp(4))
         }
 
-    private fun pausedEntry(name: CharSequence, note: String, keep: View?, resume: () -> Unit) = column().apply {
+    private fun pausedEntry(name: CharSequence, note: String, keep: View?, code: TimerApproval.Resume? = null, resume: () -> Unit) = column().apply {
         addView(View(context).apply { setBackgroundColor(Ui.LINE) }, LinearLayout.LayoutParams(MATCH_PARENT, dp(1)))
         val actions = LinearLayout(context).apply {
             if (keep != null) addView(keep)
-            if (unlocked) addView(pauseButton("Resume", "$name · $note", resume),
+            if (!unlocked && code != null && approval.enabled) addView(pauseButton(tr("Use code"), "$name · $note") {
+                confirmTimerCode(code)
+            }, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { if (keep != null) marginStart = dp(6) })
+            if (unlocked) addView(pauseButton(tr("Resume"), "$name · $note", resume),
                 LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
         }
         addView(Ui.endOfLine(context, row(name, note, nameSize = 16f, emphasis = true), actions, .45f).apply {
@@ -2011,36 +2216,38 @@ class SettingsActivity : Activity() {
         val mayBlock = unlocked || s.userMayBlock && !s.explicitlyBlocks(r)
         val mayRemove = unlocked || s.canRemoveWithoutPin(r)
         if (!mayBlock && !mayRemove) return null
-        return listMenu("Options for ${Settings.ownerName(owner)}") {
+        return listMenu(tr("Options for {0}", Settings.ownerName(owner))) {
             val options = buildList<Pair<String, () -> Unit>> {
                 if (mayBlock) {
                     val end = r.reviewUrl?.let { currentPolicy().pauseEnd(it) }
                     if (end != null) add(end.pauseAction() to {
                         confirmBlock(r, move = false, opening = end, fromAllowlist = true)
                     })
+                    if (!s.explicitlyBlocks(r)) add(tr("Block for…") to { timedBlock(r) })
                 }
                 if (unlocked) {
-                    add("Choose time group" to {
-                        chooseGroup(s, "Time group for ${Settings.ownerName(owner)}", "No time group", s.hours[owner], owner) { updated, group ->
+                    add(tr("Choose time group") to {
+                        chooseGroup(s, tr("Time group for {0}", Settings.ownerName(owner)), tr("No time group"), s.hours[owner], owner) { updated, group ->
                             updated.assigning(owner, group)
                         }
                     })
-                    val files = SiteFiles.suggestions(s, owner)
-                    if (files.isNotEmpty()) add("Review suggested site files" to { suggestFiles(s, owner, files) })
-                    add("Allow a host for parts of this page" to { editExtra(s, owner) })
+                    if (r.isYouTubeEntry()) add(tr("YouTube permissions") to { reviewFiles(s, owner) })
+                    else if (FileReview(s, owner, emptyList()).entries.isNotEmpty())
+                        add(tr("Review suggested site files") to { reviewFiles(s, owner) })
+                    add(tr("Allow a host for parts of this page") to { editExtra(s, owner) })
                 }
-                if (mayBlock) add("Move to block list" to { confirmBlock(r, move = true) })
-                if (mayRemove) add("Remove from allowlist" to { confirmRemove(r) })
+                if (mayBlock) add(tr("Move to block list") to { confirmBlock(r, move = true) })
+                if (mayRemove) add(tr("Remove from allowlist") to { confirmRemove(r) })
             }
             settingsDialog().setTitle(Settings.ownerName(owner))
                 .setItems(options.map { it.first }.toTypedArray()) { _, which -> options[which].second() }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton(tr("Cancel"), null).show()
         }
     }
 
     private fun dailyLimitFields(body: LinearLayout, saved: DailyLimit?): () -> DailyLimit? {
         val details = column()
-        val enabled = switch("Shared daily limit", saved?.enabled == true) { on ->
+        val enabled = switch(tr("Shared daily limit"), saved?.enabled == true) { on ->
             details.visibility = if (on) View.VISIBLE else View.GONE
         }
         fun minutes(label: String, value: Int): EditText {
@@ -2060,9 +2267,9 @@ class SettingsActivity : Activity() {
             })
             return input
         }
-        val total = minutes("Per day", saved?.minutes ?: 30)
-        val warning = minutes("Warn me before", saved?.warnBefore ?: 5)
-        details.addView(text("Selected sites share these minutes, including playback. If this group opens general access, off-list browsing counts too. Resets at midnight. Use 0 for no warning.", 14f).apply {
+        val total = minutes(tr("Per day"), saved?.minutes ?: 30)
+        val warning = minutes(tr("Warn me before"), saved?.warnBefore ?: 5)
+        details.addView(text(tr("Selected sites share these minutes, including playback. If this group opens general access, off-list browsing counts too. Resets at midnight. Use 0 for no warning."), 14f).apply {
             setTextColor(Ui.GREY)
             setPadding(0, dp(6), 0, 0)
         })
@@ -2084,18 +2291,18 @@ class SettingsActivity : Activity() {
     ) {
         val groups = s.timeGroups.filter { owner != null || it.windows.isNotEmpty() }
         val names = listOf(noGroup) + groups.map { group ->
-            group.name + (group.activeLimit?.takeIf { owner != null }?.let { " · ${it.minutes} min/day shared" } ?: "")
+            group.name + (group.activeLimit?.takeIf { owner != null }?.let { tr(" · {0} min/day shared", it.minutes) } ?: "")
         }
         val selected = groups.indexOfFirst { it.name == current } + 1
         val chooser = settingsDialog().setTitle(title)
             .setSingleChoiceItems(names.toTypedArray(), selected) { dialog, which ->
                 dialog.dismiss()
                 change(s, assign(s, groups.getOrNull(which - 1)))
-            }.setNeutralButton("New time group") { _, _ ->
+            }.setNeutralButton(tr("New time group")) { _, _ ->
                 if (owner != null) editGroup(s, initialMember = owner)
                 else editGroup(s, assign = { updated, group -> assign(updated, group) })
-            }.setNegativeButton("Cancel", null).create()
-        showGroupDialog(s, chooser, "Choose time group")
+            }.setNegativeButton(tr("Cancel"), null).create()
+        showGroupDialog(s, chooser, tr("Choose time group"))
     }
 
     private val zoneFinder by lazy { ZoneFinder(this) }
@@ -2105,14 +2312,14 @@ class SettingsActivity : Activity() {
         if (!unlocked) return
         val choices = column().apply {
             setPadding(dp(20), dp(8), dp(20), dp(8))
-            addView(optionNote("One zone sets all weekly hours, pauses and daily resets. Changing the phone’s clock or zone won’t change these rules."))
-            addView(destination("Choose a fixed zone", "Use the same local hours everywhere. No location needed.") { pickZone() })
-            addView(destination("Detect once", "Use approximate location once, then keep that zone.") { requestZone(false) })
-            addView(destination("Follow my location", "Check approximate location when the browser opens and about every 30 minutes while in use.") { requestZone(true) })
-            addView(optionNote("The browser checks a map on this device and saves only the zone. Near a border or without a reliable location, it keeps the last zone. Sites cannot use this permission."))
+            addView(optionNote(tr("One zone sets all weekly hours, pauses and daily resets. Changing the phone’s clock or zone won’t change these rules.")))
+            addView(destination(tr("Choose a fixed zone"), tr("Use the same local hours everywhere. No location needed.")) { pickZone() })
+            addView(destination(tr("Detect once"), tr("Use approximate location once, then keep that zone.")) { requestZone(false) })
+            addView(destination(tr("Follow my location"), tr("Check approximate location when the browser opens and about every 30 minutes while in use.")) { requestZone(true) })
+            addView(optionNote(tr("The browser checks a map on this device and saves only the zone. Near a border or without a reliable location, it keeps the last zone. Sites cannot use this permission.")))
         }
-        settingsDialog().setTitle("Schedule time zone").setView(ScrollView(this).apply { addView(choices) })
-            .setNegativeButton("Close", null).show()
+        settingsDialog().setTitle(tr("Schedule time zone")).setView(ScrollView(this).apply { addView(choices) })
+            .setNegativeButton(tr("Close"), null).show()
     }
 
     private fun pickZone() {
@@ -2120,7 +2327,7 @@ class SettingsActivity : Activity() {
             .let { listOf(ScheduleTime.zone.id, "UTC") + it }).distinct()
         val names = zones.map { it.replace('_', ' ').replace("/", " / ") }
         val adapter = android.widget.ArrayAdapter(this, android.R.layout.simple_list_item_1, names)
-        val input = field("Search by city or region").apply {
+        val input = field(tr("Search by city or region")).apply {
             addTextChangedListener(object : android.text.TextWatcher {
                 override fun beforeTextChanged(s: CharSequence?, start: Int, count: Int, after: Int) = Unit
                 override fun onTextChanged(s: CharSequence?, start: Int, before: Int, count: Int) = Unit
@@ -2128,11 +2335,11 @@ class SettingsActivity : Activity() {
             })
         }
         val list = ListView(this).apply { this.adapter = adapter }
-        val dialog = settingsDialog().setTitle("Choose a fixed zone").setView(column().apply {
+        val dialog = settingsDialog().setTitle(tr("Choose a fixed zone")).setView(column().apply {
             setPadding(dp(16), 0, dp(16), 0)
             addView(input)
             addView(list, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
-        }).setNegativeButton("Cancel", null).show()
+        }).setNegativeButton(tr("Cancel"), null).show()
         list.setOnItemClickListener { _, _, index, _ ->
             val id = zones[names.indexOf(adapter.getItem(index))]
             dialog.dismiss()
@@ -2147,15 +2354,15 @@ class SettingsActivity : Activity() {
             requestPermissions(arrayOf(android.Manifest.permission.ACCESS_COARSE_LOCATION), ZONE_PERMISSION)
             return
         }
-        val progress = settingsDialog().setMessage("Checking your approximate location…")
-            .setNegativeButton("Cancel") { _, _ -> zoneFinder.cancel() }.setOnCancelListener { zoneFinder.cancel() }.show()
+        val progress = settingsDialog().setMessage(tr("Checking your approximate location…"))
+            .setNegativeButton(tr("Cancel")) { _, _ -> zoneFinder.cancel() }.setOnCancelListener { zoneFinder.cancel() }.show()
         zoneFinder.detect { zone ->
             if (!progress.isShowing || !unlocked || screen != Screen.GROUPS) return@detect
             progress.dismiss()
             when {
                 zone != null -> confirmZone(zone, travel)
                 travel && zoneFinder.permitted() -> confirmZone(ScheduleTime.zone, true, pendingFix = true)
-                else -> toast("No clear zone found. The saved zone is unchanged.")
+                else -> toast(tr("No clear zone found. The saved zone is unchanged."))
             }
         }
     }
@@ -2166,35 +2373,35 @@ class SettingsActivity : Activity() {
         val travel = requestedTravel ?: return
         requestedTravel = null
         if (zoneFinder.permitted()) requestZone(travel)
-        else toast("Location is off. You can choose a fixed zone.")
+        else toast(tr("Location is off. You can choose a fixed zone."))
     }
 
     private fun confirmZone(zone: java.time.ZoneId, travel: Boolean, pendingFix: Boolean = false) {
         if (!unlocked || screen != Screen.GROUPS) return
-        val mode = if (travel) "Follow my location" else "Fixed zone"
-        val code = if (approval.enabled) pinField("Authenticator code") else null
+        val mode = if (travel) tr("Follow my location") else tr("Fixed zone")
+        val code = if (approval.enabled) pinField(tr("Authenticator code")) else null
         val now = ScheduleTime.now(zone)?.let { TimeWindow.format(it.toLocalTime(), resources.configuration.locales[0], DateFormat.is24HourFormat(this)) }
-        val dialog = settingsDialog().setTitle("Use ${zone.id}?").setView(ScrollView(this).apply {
+        val dialog = settingsDialog().setTitle(tr("Use {0}?", zone.id)).setView(ScrollView(this).apply {
             addView(column().apply {
                 setPadding(dp(22), dp(6), dp(22), dp(6))
-                if (pendingFix) addView(optionNote("No clear location yet. Keep this zone until the browser detects one."))
-                addView(text(mode + (now?.let { " · $it" } ?: "") + "\nApplies to all time groups. Used minutes carry over. Existing pauses keep their deadlines.", 16f))
+                if (pendingFix) addView(optionNote(tr("No clear location yet. Keep this zone until the browser detects one.")))
+                addView(text(mode + (now?.let { " · $it" } ?: "") + tr("\nApplies to all time groups. Used minutes carry over. Existing pauses keep their deadlines."), 16f))
                 if (code != null) {
-                    addView(optionNote("Confirm this zone and mode with your trusted partner before using a code."))
+                    addView(optionNote(tr("Confirm this zone and mode with your trusted partner before using a code.")))
                     addView(code)
                 }
             })
-        }).setPositiveButton("Use zone", null).setNegativeButton("Cancel", null).show()
+        }).setPositiveButton(tr("Use zone"), null).setNegativeButton(tr("Cancel"), null).show()
         if (code != null) approval.reserve("zone:$travel:${zone.id}")
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!unlocked || screen != Screen.GROUPS || !dialog.isShowing || (code != null) != approval.enabled) return@setOnClickListener
             if (code != null) {
                 val problem = runCatching { approval.confirmZone(zone.id, travel, code.text.toString(), waitingClock()) }
-                    .getOrElse { "Authenticator unavailable." }
+                    .getOrElse { tr("Authenticator unavailable.") }
                 if (problem != null) { code.text.clear(); code.error = problem; return@setOnClickListener }
             }
-            if (!BrowserClock.select(this, zone, travel)) return@setOnClickListener toast("Couldn’t save the schedule zone.")
-            store.review.changed("Schedule time zone · $mode · ${zone.id}")
+            if (!BrowserClock.select(this, zone, travel)) return@setOnClickListener toast(tr("Couldn’t save the schedule zone."))
+            store.review.changed(tr("Schedule time zone · {0} · {1}", mode, zone.id))
             closeAdminDialogs()
             draw()
         }
@@ -2202,34 +2409,34 @@ class SettingsActivity : Activity() {
 
     private fun timeGroupsSection(s: Settings) = column().apply {
         val mode = when {
-            !BrowserClock.followsLocation(context) -> "Fixed"
-            !zoneFinder.permitted() -> "Location off · keeping last zone"
-            else -> "Follow my location"
+            !BrowserClock.followsLocation(context) -> tr("Fixed")
+            !zoneFinder.permitted() -> tr("Location off · keeping last zone")
+            else -> tr("Follow my location")
         }
         val time = ScheduleTime.now()?.let { TimeWindow.format(it.toLocalTime(), resources.configuration.locales[0], DateFormat.is24HourFormat(context)) }
-        val status = mode + " · " + ScheduleTime.zone.id + " · " + (time ?: "Waiting for network time")
-        if (unlocked) addView(destination("Schedule time zone", status, ::zoneOptions))
+        val status = mode + " · " + ScheduleTime.zone.id + " · " + (time ?: tr("Waiting for network time"))
+        if (unlocked) addView(destination(tr("Schedule time zone"), status, ::zoneOptions))
         else addView(optionNote(status))
         if (time == null) addView(optionNote(ScheduleTime.UNAVAILABLE))
-        if (unlocked) addView(Ui.button(this@SettingsActivity, "Add time group") { editGroup(s) })
+        if (unlocked) addView(Ui.button(this@SettingsActivity, tr("Add time group")) { editGroup(s) })
         else addView(unlockButton())
-        if (s.timeGroups.isEmpty()) addView(empty("No time groups yet."))
-        else addView(optionNote("Groups can run at the same time. Each can have its own daily limit. Only one group can schedule general access."))
+        if (s.timeGroups.isEmpty()) addView(empty(tr("No time groups yet.")))
+        else addView(optionNote(tr("Groups can run at the same time. Each can have its own daily limit. Only one group can schedule general access.")))
         val limits = store.dailyLimits(s)
         s.timeGroups.mapNotNull { it.pause?.until }.minOrNull()?.let { refreshAt(it) }
         for (group in s.timeGroups) {
             val allows = s.hours.values.count { it == group.name }
             val blocks = s.blockHours.values.count { it == group.name }
             val uses = listOfNotNull(
-                "General access".takeIf { s.generalAccessGroup == group.name },
-                count(allows, "allowlist entry", "allowlist entries").takeIf { allows > 0 },
-                count(blocks, "block", "blocks").takeIf { blocks > 0 },
-            ).joinToString(" · ").ifEmpty { "No assignments" }
-            val shared = group.activeLimit?.let { limits?.remainingMinutes(group.name)?.let { left -> "$left of ${it.minutes} min left today" }
-                ?: "Waiting for network time" }
+                tr("General access").takeIf { s.generalAccessGroup == group.name },
+                count(allows, tr("allowlist entry"), tr("allowlist entries")).takeIf { allows > 0 },
+                count(blocks, tr("block"), tr("blocks")).takeIf { blocks > 0 },
+            ).joinToString(" · ").ifEmpty { tr("No assignments") }
+            val shared = group.activeLimit?.let { limits?.remainingMinutes(group.name)?.let { left -> tr("{0} of {1} min left today", left, it.minutes) }
+                ?: tr("Waiting for network time") }
             val note = (listOfNotNull(group.pause?.let(::pauseLabel), uses, shared) + group.windows.map(::windowLabel)).joinToString("\n")
-            if (unlocked) addView(row(group.name, note, Ui.button(this@SettingsActivity, "Edit") { editGroup(s, group) }
-                .apply { contentDescription = "Edit ${group.name}" }))
+            if (unlocked) addView(row(group.name, note, Ui.button(this@SettingsActivity, tr("Edit")) { editGroup(s, group) }
+                .apply { contentDescription = tr("Edit {0}", group.name) }))
             else addView(row(group.name, note))
         }
     }
@@ -2238,21 +2445,21 @@ class SettingsActivity : Activity() {
 
     private fun memberPicker(s: Settings, group: TimeGroup?, members: MutableSet<String>): View {
         val owners = s.owners().sortedBy { Settings.ownerName(it).lowercase() }
-        fun label() = "Sites and pages · ${members.size}"
+        fun label() = tr("Sites and pages · {0}", members.size)
         lateinit var picker: android.widget.Button
         picker = Ui.button(this, label()) {
             val checked = BooleanArray(owners.size) { owners[it] in members }
             val labels = owners.map { owner ->
                 val other = s.hours[owner]?.takeIf { it != group?.name }
-                owner.removePrefix("https://") + if (other == null) "" else "\nMove from $other"
+                owner.removePrefix("https://") + if (other == null) "" else tr("\nMove from {0}", other)
             }
-            settingsDialog().setTitle("Sites and pages")
+            settingsDialog().setTitle(tr("Sites and pages"))
                 .setMultiChoiceItems(labels.toTypedArray(), checked) { _, i, on -> checked[i] = on }
-                .setPositiveButton("Done") { _, _ ->
+                .setPositiveButton(tr("Done")) { _, _ ->
                     members.clear()
                     owners.filterIndexedTo(members) { i, _ -> checked[i] }
                     picker.text = label()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         }
         return picker.apply { isEnabled = owners.isNotEmpty() }
     }
@@ -2261,7 +2468,7 @@ class SettingsActivity : Activity() {
         s: Settings, group: TimeGroup? = null, initialMember: String? = null, onCancel: () -> Unit = {}, beforeSave: () -> Unit = {},
         assign: (Settings, TimeGroup) -> Settings = { updated, _ -> updated },
     ) {
-        val name = field("Group name, e.g. After school").apply {
+        val name = field(tr("Group name, e.g. After school")).apply {
             inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_FLAG_CAP_SENTENCES
             setText(group?.name.orEmpty())
         }
@@ -2270,11 +2477,11 @@ class SettingsActivity : Activity() {
         val windows = group?.windows.orEmpty().toMutableList()
         fun drawWindows() {
             rows.removeAllViews()
-            if (windows.isEmpty()) rows.addView(empty("Optional for allowlist entries."))
+            if (windows.isEmpty()) rows.addView(empty(tr("Optional for allowlist entries.")))
             for ((i, window) in windows.withIndex()) {
-                rows.addView(row(windowLabel(window), "", Ui.button(this, "Edit") {
+                rows.addView(row(windowLabel(window), "", Ui.button(this, tr("Edit")) {
                     editWindow(window) { windows[i] = it; drawWindows() }
-                }, Ui.button(this, "Remove") { windows.removeAt(i); drawWindows() }))
+                }, Ui.button(this, tr("Remove")) { windows.removeAt(i); drawWindows() }))
             }
         }
         drawWindows()
@@ -2288,15 +2495,15 @@ class SettingsActivity : Activity() {
         }
         val readLimit = dailyLimitFields(body, group?.limit)
         body.apply {
-            addView(heading("Windows"))
+            addView(heading(tr("Windows")))
             addView(rows)
-            addView(Ui.button(this@SettingsActivity, "Add window") { editWindow(null) { windows += it; drawWindows() } })
+            addView(Ui.button(this@SettingsActivity, tr("Add window")) { editWindow(null) { windows += it; drawWindows() } })
         }
         val editor = ScrollView(this).apply { addView(body) }
-        val dialog = settingsDialog().setTitle(if (group == null) "New time group" else "Edit time group")
+        val dialog = settingsDialog().setTitle(if (group == null) tr("New time group") else tr("Edit time group"))
             .setView(editor)
-            .setNegativeButton("Cancel") { _, _ -> onCancel() }.setPositiveButton("Save", null).apply {
-                if (group != null) setNeutralButton("Delete", null)
+            .setNegativeButton(tr("Cancel")) { _, _ -> onCancel() }.setPositiveButton(tr("Save"), null).apply {
+                if (group != null) setNeutralButton(tr("Delete"), null)
             }.setOnCancelListener { onCancel() }.create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
@@ -2314,13 +2521,13 @@ class SettingsActivity : Activity() {
             if (group != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
                 if (s.usesGroup(group.name)) {
                     status.visibility = View.VISIBLE
-                    status.setText(R.string.time_group_in_use)
+                    status.text = status.context.uiString(R.string.time_group_in_use)
                     editor.smoothScrollTo(0, 0)
                 }
                 else { dialog.dismiss(); change(s, s.copy(timeGroups = s.timeGroups - group)) }
             }
         }
-        if (group == null) showGroupDialog(s, dialog, "Add time group", onCancel) else dialog.show()
+        if (group == null) showGroupDialog(s, dialog, tr("Add time group"), onCancel) else dialog.show()
     }
 
     private fun editWindow(window: TimeWindow?, save: (TimeWindow) -> Unit) {
@@ -2336,9 +2543,9 @@ class SettingsActivity : Activity() {
         val startButton = Ui.button(this, "") { }
         val stopButton = Ui.button(this, "") { }
         fun labels() {
-            startButton.text = getString(R.string.time_window_start, TimeWindow.format(start, locale, is24Hour))
+            startButton.text = uiString(R.string.time_window_start, TimeWindow.format(start, locale, is24Hour))
             val stopLabel = if (stop < start) R.string.time_window_stop_next_day else R.string.time_window_stop
-            stopButton.text = getString(stopLabel, TimeWindow.format(stop, locale, is24Hour))
+            stopButton.text = uiString(stopLabel, TimeWindow.format(stop, locale, is24Hour))
         }
         labels()
         startButton.setOnClickListener { pick(start) { start = it; labels() } }
@@ -2355,13 +2562,13 @@ class SettingsActivity : Activity() {
             addView(startButton)
             addView(stopButton)
             addView(status)
-            addView(heading("Days the window starts"))
+            addView(heading(tr("Days the window starts")))
             val allDays = Ui.button(this@SettingsActivity, "") {
                 val check = days.values.any { !it.isChecked }
                 days.values.forEach { it.isChecked = check }
             }
             fun updateDays() {
-                allDays.text = if (days.values.all { it.isChecked }) "Deselect all days" else "Select all days"
+                allDays.text = if (days.values.all { it.isChecked }) tr("Deselect all days") else tr("Select all days")
             }
             addView(allDays)
             days.values.forEach { day ->
@@ -2371,9 +2578,9 @@ class SettingsActivity : Activity() {
             updateDays()
         }
         val editor = ScrollView(this).apply { addView(body) }
-        val dialog = settingsDialog().setTitle(if (window == null) "Add window" else "Edit window")
+        val dialog = settingsDialog().setTitle(if (window == null) tr("Add window") else tr("Edit window"))
             .setView(editor)
-            .setNegativeButton("Cancel", null).setPositiveButton("Save window", null).create()
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Save window"), null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val edited = TimeWindow(days.filterValues { it.isChecked }.keys, start, stop)
@@ -2389,20 +2596,20 @@ class SettingsActivity : Activity() {
     }
 
     private fun pauseLabel(pause: GroupPause) = pause.until?.let {
-        "Paused until " + Ui.openingTime(this, it.atZone(ScheduleTime.zone).toLocalDateTime())
-    } ?: "Paused until resumed with the PIN"
+        tr("Paused until ") + Ui.openingTime(this, it.atZone(ScheduleTime.zone).toLocalDateTime())
+    } ?: tr("Paused until resumed with the PIN")
 
     private fun blockListSection(s: Settings) = column().apply {
         val actions = s.blockListActions(unlocked, store.settings() != null, intent.getStringExtra(HOST_TO_BLOCK),
             intent.getStringExtra(PAGE_TO_BLOCK), ::blockOpening)
         if (actions == null) {
-            addView(optionNote("Your trusted partner can pause access or block an address."))
+            addView(optionNote(tr("Your trusted partner can pause access or block an address.")))
         } else {
-            val block = actionRow(R.drawable.ic_block, "Block", "Stays blocked until removed with the PIN") {
+            val block = actionRow(R.drawable.ic_block, tr("Block"), tr("Set a timer or block until removed with the PIN")) {
                 chooseBlockTarget(s, actions, pause = false)
             }
             if (actions.canPause) {
-                val pause = actionRow(R.drawable.ic_pause, "Pause", actions.pauseDetail) {
+                val pause = actionRow(R.drawable.ic_pause, tr("Pause"), actions.pauseDetail) {
                     chooseBlockTarget(s, actions, pause = true)
                 }
                 addView(section(pause, block))
@@ -2414,16 +2621,16 @@ class SettingsActivity : Activity() {
         val paused = s.timeGroups.filter { it.pause != null }
         addView(listTools(resume = temporary.isNotEmpty() || paused.isNotEmpty()))
         if (paused.isNotEmpty()) {
-            addView(heading("Paused time groups"))
+            addView(heading(tr("Paused time groups")))
             paused.mapNotNull { it.pause?.until }.minOrNull()?.let { refreshAt(it) }
             for (group in paused) {
                 val note = pauseLabel(group.pause!!)
                 val keep = if (actions != null && group.pause.until != null)
-                    pauseButton("Keep paused", group.name) { confirmGroupPause(s, group) } else null
+                    pauseButton(tr("Keep paused"), group.name) { confirmGroupPause(s, group) } else null
                 addView(pausedEntry(group.name, note, keep) {
-                    settingsDialog().setTitle("Resume ${group.name}?")
-                        .setMessage("The saved hours, remaining daily minutes and all other blocks still apply.")
-                        .setNegativeButton("Cancel", null).setPositiveButton("Resume") { _, _ ->
+                    settingsDialog().setTitle(tr("Resume {0}?", group.name))
+                        .setMessage(tr("The saved hours, remaining daily minutes and all other blocks still apply."))
+                        .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Resume")) { _, _ ->
                             val list = store.list() ?: return@setPositiveButton
                             if (unlocked && list.group(group.name) == group) change(list, list.withGroupPause(group, null))
                             else draw()
@@ -2434,29 +2641,28 @@ class SettingsActivity : Activity() {
         if (temporary.isNotEmpty()) {
             val blocks = temporary.entries.sortedBy { it.value }
             refreshAt(blocks.first().value)
-            addView(heading("Paused sites and pages"))
+            addView(heading(tr("Paused sites and pages")))
             for ((r, end) in blocks) {
                 val local = end.atZone(ScheduleTime.zone).toLocalDateTime()
-                val note = "${r.blockNote()} · Until ${Ui.openingTime(this@SettingsActivity, local)}"
+                val note = tr("{0} · Until {1}", r.blockNote(), Ui.openingTime(this@SettingsActivity, local))
                 val block = if (actions != null && !s.explicitlyBlocks(r))
-                    pauseButton("Block instead", "${r.name} ${r.blockNote()}") {
+                    pauseButton(tr("Block instead"), "${r.name} ${r.blockNote()}") {
                         confirmBlock(r, move = false, replacePause = end)
                     } else null
-                addView(pausedEntry(entryLabel(r), note, block) {
-                    settingsDialog().setTitle("Resume ${r.name}?")
-                        .setMessage("${r.blockScope()}\n\nAll other rules will still apply.")
-                        .setNegativeButton("Cancel", null).setPositiveButton("Resume") { _, _ ->
+                addView(pausedEntry(entryLabel(r), note, block, TimerApproval.Resume(r, end)) {
+                    settingsDialog().setTitle(tr("Resume {0}?", r.name))
+                        .setMessage(tr("{0}\n\nAll other rules will still apply.", r.blockScope()))
+                        .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Resume")) { _, _ ->
                             val list = store.list() ?: return@setPositiveButton
-                            if (unlocked && list.temporaryBlocks()[r] == end)
-                                change(list, list.withoutTemporaryBlock(r))
-                            else draw()
+                            val next = AccessTimers.end(list, r, end, block = true, admin = unlocked)
+                            if (next != null) change(list, next) else draw()
                         }.show()
                 })
             }
         }
         val count = s.blockedSites.size + s.blockedPages.size
         if (count == 0) {
-            if (temporary.isEmpty() && paused.isEmpty()) addView(empty("No active pauses or saved blocks.").apply {
+            if (temporary.isEmpty() && paused.isEmpty()) addView(empty(tr("No active pauses or saved blocks.")).apply {
                 setPadding(0, dp(18), 0, 0)
             })
             return@apply
@@ -2466,9 +2672,9 @@ class SettingsActivity : Activity() {
         if (!unlocked && !showBlockedAddresses) return@apply
         for (r in s.orderedEntries(blocked = true, alphabetical = alphabetical(true))) {
             val group = s.blockHours[r.listKey]
-            val status = if (group == null) "Always blocked" else "Blocked during $group"
+            val status = if (group == null) tr("Always blocked") else tr("Blocked during {0}", group)
             val note = "${r.blockNote()} · $status"
-            if (unlocked) addView(entryRow(r, note, listMenu("Block options for ${r.name} ${r.blockNote()}") { blockOptions(s, r) }))
+            if (unlocked) addView(entryRow(r, note, listMenu(tr("Block options for {0} {1}", r.name, r.blockNote())) { blockOptions(s, r) }))
             else addView(entryRow(r, note))
         }
     }
@@ -2480,10 +2686,10 @@ class SettingsActivity : Activity() {
             else if (!s.listsAddress(url)) setOfNotNull(s.generalAccessGroup)
             else s.timedAllows().filter { it.matches(address) }.mapTo(mutableSetOf()) { it.group.name }
         val choices = groups.sortedBy { it.name !in here }
-        val labels = choices.map { it.name + if (it.name in here) " · This page" else "" }
-        settingsDialog().setTitle("Pause a time group").setItems(labels.toTypedArray()) { _, i ->
+        val labels = choices.map { it.name + if (it.name in here) tr(" · This page") else "" }
+        settingsDialog().setTitle(tr("Pause a time group")).setItems(labels.toTypedArray()) { _, i ->
             confirmGroupPause(s, choices[i])
-        }.setNegativeButton("Cancel", null).show()
+        }.setNegativeButton(tr("Cancel"), null).show()
     }
 
     private fun confirmGroupPause(s: Settings, group: TimeGroup) {
@@ -2491,21 +2697,20 @@ class SettingsActivity : Activity() {
         val end = group.pauseEnd(now)
         val members = s.hours.values.count { it == group.name }
         val scope = listOfNotNull(
-            count(members, "allowlist entry", "allowlist entries").takeIf { members > 0 },
-            "general access to off-list sites".takeIf { s.generalAccessGroup == group.name },
+            count(members, tr("allowlist entry"), tr("allowlist entries")).takeIf { members > 0 },
+            tr("general access to off-list sites").takeIf { s.generalAccessGroup == group.name },
         ).joinToString(" and ")
         val body = column().apply {
             setPadding(dp(22), dp(8), dp(22), dp(4))
-            addView(text("This pauses $scope. The schedule, used minutes and existing blocks stay in place. " +
-                "Your trusted partner can resume the group early from the Block list.", 16f))
+            addView(text(tr("This pauses {0}. The schedule, used minutes and existing blocks stay in place. Your trusted partner can resume the group early from the Block list.", scope), 16f))
         }
-        val dialog = settingsDialog().setTitle("Pause ${group.name}?")
-            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton("Cancel", null).create()
+        val dialog = settingsDialog().setTitle(tr("Pause {0}?", group.name))
+            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton(tr("Cancel"), null).create()
         fun pause(until: ZonedDateTime?) {
             dialog.dismiss()
             val list = store.settings()
             if (list != s || (!unlocked && !s.userMayBlock) || (until != null && ScheduleTime.now()?.let(group::pauseEnd) != until)) {
-                toast("The group or its hours changed. Choose the pause again.")
+                toast(tr("The group or its hours changed. Choose the pause again."))
                 draw()
                 return
             }
@@ -2513,26 +2718,26 @@ class SettingsActivity : Activity() {
         }
         if (end != null) {
             val midnight = now.toLocalDate().plusDays(1).atStartOfDay(now.zone)
-            val label = if (end == midnight) "Pause until midnight" else "Pause until next opening"
-            body.addView(destination(label, "Resumes " + Ui.openingTime(this, end.toLocalDateTime())) { pause(end) })
+            val label = if (end == midnight) tr("Pause until midnight") else tr("Pause until next opening")
+            body.addView(destination(label, tr("Resumes ") + Ui.openingTime(this, end.toLocalDateTime())) { pause(end) })
         }
-        body.addView(destination("Pause until resumed with the PIN", "Keep paused across scheduled openings.") { pause(null) })
+        body.addView(destination(tr("Pause until resumed with the PIN"), tr("Keep paused across scheduled openings.")) { pause(null) })
         dialog.show()
     }
 
     private fun Request.blockNote() = when (this) {
-        is Request.Site -> if (entry.subdomains) "Includes subdomains" else "Exact host only"
+        is Request.Site -> if (entry.subdomains) tr("Includes subdomains") else tr("Exact host only")
         is Request.Page -> page.shown
         is Request.Extra -> note
     }
 
     private fun Request.blockScope() = when {
-        this is Request.Site -> "$name\n" + if (entry.subdomains) "All pages on this site and its subdomains."
-            else "All pages on this exact host only."
+        this is Request.Site -> "$name\n" + if (entry.subdomains) tr("All pages on this site and its subdomains.")
+            else tr("All pages on this exact host only.")
         this !is Request.Page -> "$name $note"
         page.query.isNotEmpty() -> page.url
-        page.path == "/" -> "${page.url}\nHomepage only."
-        else -> "${page.url}\nIncludes pages under this path."
+        page.path == "/" -> tr("{0}\nHomepage only.", page.url)
+        else -> tr("{0}\nIncludes pages under this path.", page.url)
     }
 
     /** A site can span several schedules. Use the page that was open when Settings was entered. */
@@ -2550,10 +2755,10 @@ class SettingsActivity : Activity() {
         if (!pause && actions.targets.isEmpty()) return askWhatToBlock(s)
 
         val body = column().apply { setPadding(dp(20), dp(8), dp(20), 0) }
-        val dialog = settingsDialog().setTitle(if (pause) "What would you like to pause?" else "What would you like to block?")
-            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton("Cancel", null).create()
+        val dialog = settingsDialog().setTitle(if (pause) tr("What would you like to pause?") else tr("What would you like to block?"))
+            .setView(ScrollView(this).apply { addView(body) }).setNegativeButton(tr("Cancel"), null).create()
         for (target in actions.targets) {
-            val scope = if (target.entry.subdomains) "This site" else "This host"
+            val scope = if (target.entry.subdomains) tr("This site") else tr("This host")
             body.addView(destination(scope, "${target.name} · ${target.blockNote()}") {
                 dialog.dismiss()
                 confirmBlock(target, move = false, opening = opening)
@@ -2561,18 +2766,18 @@ class SettingsActivity : Activity() {
         }
         if (pause && actions.page != null) {
             val target = actions.page
-            body.addView(destination("This page", target.page.url) {
+            body.addView(destination(tr("This page"), target.page.url) {
                 dialog.dismiss()
                 confirmBlock(target, move = false, opening = opening)
             })
         }
         if (pause && actions.groups.isNotEmpty()) {
-            body.addView(destination("A time group", "Choose the group and when it resumes") {
+            body.addView(destination(tr("A time group"), tr("Choose the group and when it resumes")) {
                 dialog.dismiss()
                 chooseGroupPause(s, actions.groups, url)
             })
         } else if (!pause) {
-            body.addView(destination("Enter an address", "A site, host or single page") {
+            body.addView(destination(tr("Enter an address"), tr("A site, host or single page")) {
                 dialog.dismiss()
                 askWhatToBlock(s)
             })
@@ -2582,28 +2787,28 @@ class SettingsActivity : Activity() {
 
     private fun blockOptions(s: Settings, r: Request) {
         settingsDialog().setTitle(Settings.ownerName(r.listKey))
-            .setItems(arrayOf("Choose blocked hours", "Unblock")) { _, which ->
+            .setItems(arrayOf(tr("Choose blocked hours"), tr("Unblock"))) { _, which ->
                 when (which) {
-                    0 -> chooseGroup(s, "Blocked hours", "Always blocked", s.blockHours[r.listKey]) { updated, group ->
+                    0 -> chooseGroup(s, tr("Blocked hours"), tr("Always blocked"), s.blockHours[r.listKey]) { updated, group ->
                         updated.assigningBlock(r, group)
                     }
-                    1 -> settingsDialog().setTitle("Remove this block?")
-                        .setMessage("Any matching allow rule can apply again. To restore a moved entry, add it to the allowlist.")
-                        .setNegativeButton("Cancel", null)
-                        .setPositiveButton("Unblock") { _, _ -> change(s, s.withoutBlock(r)) }.show()
+                    1 -> settingsDialog().setTitle(tr("Remove this block?"))
+                        .setMessage(tr("Any matching allow rule can apply again. To restore a moved entry, add it to the allowlist."))
+                        .setNegativeButton(tr("Cancel"), null)
+                        .setPositiveButton(tr("Unblock")) { _, _ -> change(s, s.withoutBlock(r)) }.show()
                 }
-            }.setNegativeButton("Cancel", null).show()
+            }.setNegativeButton(tr("Cancel"), null).show()
     }
 
     private fun askWhatToBlock(s: Settings) {
-        val field = field("example.org or example.org/page")
+        val field = field(tr("example.org or example.org/page"))
         val status = text("", 14f).apply { setTextColor(Ui.RED) }
-        val dialog = settingsDialog().setTitle("Block an address").setView(column().apply {
+        val dialog = settingsDialog().setTitle(tr("Block an address")).setView(column().apply {
             setPadding(dp(22), 0, dp(22), 0)
-            addView(text("Enter a page address, example.org for that host only, or *.example.org to include subdomains.", 15f))
+            addView(text(tr("Enter a page address, example.org for that host only, or *.example.org to include subdomains."), 15f))
             addView(field)
             addView(status)
-        }).setPositiveButton("Continue", null).setNegativeButton("Cancel", null).create()
+        }).setPositiveButton(tr("Continue"), null).setNegativeButton(tr("Cancel"), null).create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val r = s.blockTarget(field.text.toString(), requireAllowed = false)
@@ -2614,6 +2819,137 @@ class SettingsActivity : Activity() {
         dialog.show()
     }
 
+    private fun timerLabel(minutes: Int) = when {
+        minutes == 1 -> tr("1 minute")
+        minutes == 60 -> tr("1 hour")
+        minutes % 60 == 0 -> tr("{0} hours", minutes / 60)
+        else -> tr("{0} minutes", minutes)
+    }
+
+    /** No new settings section. A single optional field on the existing approval. */
+    private fun durationButton(initial: Int?, select: (Int?) -> Unit): View {
+        fun title(value: Int?) = tr("Duration · ") + (value?.let(::timerLabel) ?: tr("No timer"))
+        val button = Ui.button(this, title(initial)) {}
+        button.setOnClickListener {
+            if (!checkingPin) chooseDuration(tr("Allow for"), tr("No timer")) { minutes ->
+                if (!checkingPin) {
+                    select(minutes)
+                    button.text = title(minutes)
+                }
+            }
+        }
+        return button
+    }
+
+    private fun chooseDuration(title: String, permanent: String?, select: (Int?) -> Unit) {
+        val presets = listOf(15, 30, 60)
+        val options = listOfNotNull(permanent) + presets.map(::timerLabel) + tr("Custom minutes…")
+        settingsDialog().setTitle(title).setItems(options.toTypedArray()) { _, index ->
+            val i = index - if (permanent == null) 0 else 1
+            when {
+                i < 0 -> select(null)
+                i < presets.size -> select(presets[i])
+                else -> {
+                    val minutes = field(tr("Minutes")).apply {
+                        inputType = InputType.TYPE_CLASS_NUMBER
+                        isSingleLine = true
+                    }
+                    val dialog = settingsDialog().setTitle(tr("How many minutes?"))
+                        .setView(column().apply { setPadding(dp(22), 0, dp(22), 0); addView(minutes) })
+                        .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Continue"), null).show()
+                    dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
+                        val value = minutes.text.toString().trim().toIntOrNull()
+                        if (value == null || value < 1) minutes.error = tr("Enter a positive whole number of minutes.")
+                        else { dialog.dismiss(); select(value) }
+                    }
+                }
+            }
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun timedApproval(s: Settings, r: Request, minutes: Int, authorized: Boolean): Settings? {
+        val at = ScheduleTime.read()
+        val waiting = store.tick(waitingClock()) != null
+        val result = AccessTimers.allow(s, r, minutes, authorized, waiting, at)
+        if (result == null) toast(when {
+            at == null -> ScheduleTime.UNAVAILABLE
+            waiting -> tr("Timed permissions are available after the initial wait.")
+            s.covers(r) -> tr("Already on the allowlist. Its hours still apply.")
+            else -> tr("Check the address and its blocks before allowing it.")
+        })
+        return result
+    }
+
+    private fun grantOptions(s: Settings, r: Request, until: java.time.Instant) {
+        fun fresh(): Settings? {
+            val current = store.list()
+            if (current?.allowUntil?.get(r) == until) return current
+            toast(tr("This timer has changed or ended."))
+            draw()
+            return null
+        }
+        val actions = buildList<Pair<String, () -> Unit>> {
+            if (unlocked || s.userMayRemove) add(tr("End permission now") to {
+                settingsDialog().setTitle(tr("End this permission?"))
+                    .setMessage(tr("{0}\n\nOther permissions and general access can still apply.", r.blockScope()))
+                    .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("End now")) { _, _ ->
+                        val list = fresh() ?: return@setPositiveButton
+                        AccessTimers.end(list, r, until, block = false, admin = unlocked)?.let { change(list, it) }
+                    }.show()
+            })
+            if (unlocked) {
+                add(tr("Change timer…") to {
+                    chooseDuration(tr("Allow from now for"), null) { minutes ->
+                        val list = fresh() ?: return@chooseDuration
+                        val next = timedApproval(list, r, minutes ?: return@chooseDuration, unlocked)
+                        if (next != null) change(list, next)
+                    }
+                })
+                add(tr("Keep on allowlist") to {
+                    settingsDialog().setTitle(tr("Allow without a timer?"))
+                        .setMessage(tr("{0}\n\nExisting blocks and hours still apply.", r.blockScope()))
+                        .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Keep")) { _, _ ->
+                            val list = fresh() ?: return@setPositiveButton
+                            if (unlocked) change(list, list.adding(r))
+                        }.show()
+                })
+            }
+            if (!unlocked && approval.enabled) add(tr("Change timer with code") to {
+                chooseDuration(tr("Allow from now for"), null) { minutes ->
+                    if (minutes != null) confirmTimerCode(TimerApproval.Allow(r, minutes, until))
+                }
+            })
+            if (unlocked || s.userMayBlock) add(tr("Block instead") to { confirmBlock(r, move = false) })
+        }
+        settingsDialog().setTitle(r.name).setItems(actions.map { it.first }.toTypedArray()) { _, i ->
+            actions[i].second()
+        }.setNegativeButton(tr("Cancel"), null).show()
+    }
+
+    private fun timedBlock(r: Request, previous: java.time.Instant? = null) {
+        chooseDuration(tr("Block from now for"), null) { minutes ->
+            if (minutes == null) return@chooseDuration
+            val key = if (approval.enabled) tr("the PIN or a code") else tr("the PIN")
+            val explanation = tr("The timer starts when you confirm. Ending it early requires {0}. When it ends, all other blocks and hours still apply.", key)
+            settingsDialog().setTitle(tr("Block for {0}?", timerLabel(minutes)))
+                .setMessage("${r.blockScope()}\n\n$explanation")
+                .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Block")) { _, _ ->
+                    val list = store.list() ?: Settings.starter
+                    val at = ScheduleTime.read()
+                    val next = if (previous != null && previous != list.temporaryBlocks()[r]) null
+                        else AccessTimers.block(list, r, minutes, unlocked, at)
+                    if (next == null) {
+                        toast(if (at == null) ScheduleTime.UNAVAILABLE else
+                            tr("No change. Check the current block, end time and PIN settings."))
+                        draw()
+                    } else if (change(list, next)) {
+                        val end = next.temporaryBlocks().getValue(r).atZone(ScheduleTime.zone)
+                        toast(tr("Blocked until {0}.", Ui.openingTime(this, end.toLocalDateTime())))
+                    }
+                }.show()
+        }
+    }
+
     private fun confirmBlock(
         r: Request, move: Boolean, opening: ZonedDateTime? = null,
         fromAllowlist: Boolean = false, replacePause: java.time.Instant? = null,
@@ -2621,35 +2957,36 @@ class SettingsActivity : Activity() {
         val scope = r.blockScope()
         val title = when {
             opening != null -> "${opening.pauseAction()}?"
-            replacePause != null -> "Block instead of reopening?"
-            else -> "Add to Block list?"
+            replacePause != null -> tr("Block instead of reopening?")
+            else -> tr("Add to Block list?")
         }
         val detail = when {
-            move -> "This removes the entry from the allowlist and blocks it at all times."
-            opening != null -> "This pause ends ${Ui.openingTime(this, opening.toLocalDateTime())}. " +
-                "Changing the hours won’t end it early. Your trusted partner can resume it from the Block list."
-            replacePause != null -> "This address will no longer reopen automatically. " +
-                "It stays blocked until your trusted partner removes the block with the PIN."
-            else -> "This address will stay blocked until your trusted partner removes the block with the PIN."
+            move -> tr("This removes the entry from the allowlist and blocks it at all times.")
+            opening != null -> tr("This pause ends {0}. Changing the hours won’t end it early. Your trusted partner can resume it from the Block list.", Ui.openingTime(this, opening.toLocalDateTime()))
+            replacePause != null -> tr("This address will no longer reopen automatically. " +
+                "It stays blocked until your trusted partner removes the block with the PIN.")
+            else -> tr("Choose Block to keep this address closed until your partner removes the block with the PIN. " +
+                "For a shorter break, choose Set timer.")
         }
         fun save(overrideConfirmed: Boolean) {
             val now = store.list() ?: Settings.starter
             if (!unlocked && !now.userMayBlock || move && r !in now.allowedEntries()) { draw(); return }
             if (replacePause != null && now.temporaryBlocks()[r] != replacePause) {
-                toast("This pause has changed. Check the Block list again.")
+                toast(tr("This pause has changed. Check the Block list again."))
                 draw()
                 return
             }
             if (!move && !overrideConfirmed && (now.overlapsAllowlist(r) || activeList().overlapsAllowlist(r))) {
-                settingsDialog().setTitle("Override the allowlist?")
-                    .setMessage("$scope\n\nThe block wins. The allowlist entry and its hours stay saved. " +
-                        "They apply again when the restriction ends.")
-                    .setNegativeButton("Cancel", null)
-                    .setPositiveButton(if (opening == null) "Block anyway" else "Pause anyway") { _, _ -> save(true) }.show()
+                settingsDialog().setTitle(tr("Override the allowlist?"))
+                    .setMessage(tr("{0}\n\nThe block takes priority. Permanent entries and their hours stay saved. ", scope) +
+                        if (opening == null) tr("A permanent block ends temporary permissions it fully covers.")
+                        else tr("Temporary permissions keep their original deadlines."))
+                    .setNegativeButton(tr("Cancel"), null)
+                    .setPositiveButton(if (opening == null) tr("Block anyway") else tr("Pause anyway")) { _, _ -> save(true) }.show()
                 return
             }
             if (opening == null) {
-                if (change(now, now.withBlock(r, move = move))) toast("Added to Block list.")
+                if (change(now, now.withBlock(r, move = move))) toast(tr("Added to Block list."))
                 return
             }
             val host = intent.getStringExtra(HOST_TO_BLOCK)
@@ -2660,17 +2997,22 @@ class SettingsActivity : Activity() {
                 else -> null
             }
             if (freshEnd != opening) {
-                toast("The address or its hours changed. Choose the pause again.")
+                toast(tr("The address or its hours changed. Choose the pause again."))
                 draw()
                 return
             }
             if (change(now, now.withTemporaryBlock(r, opening.toInstant())))
-                toast("Paused until ${Ui.openingTime(this, opening.toLocalDateTime())}.")
+                toast(tr("Paused until {0}.", Ui.openingTime(this, opening.toLocalDateTime())))
         }
         settingsDialog().setTitle(title)
             .setMessage("$scope\n\n$detail")
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton(if (opening == null) "Block" else "Pause") { _, _ -> save(false) }.show()
+            .setNegativeButton(tr("Cancel"), null)
+            .apply {
+                if (!move) setNeutralButton(if (replacePause == null) tr("Set timer…") else tr("Extend…")) { _, _ ->
+                    timedBlock(r, replacePause)
+                }
+            }
+            .setPositiveButton(if (opening == null) tr("Block") else tr("Pause")) { _, _ -> save(false) }.show()
     }
 
     // ---- saving and loading a copy ------------------------------------------------------------------
@@ -2692,7 +3034,7 @@ class SettingsActivity : Activity() {
         try {
             @Suppress("DEPRECATION") startActivityForResult(pick, what)
         } catch (e: android.content.ActivityNotFoundException) {
-            toast("This phone has no file picker.")
+            toast(tr("This phone has no file picker."))
         }
     }
 
@@ -2718,13 +3060,13 @@ class SettingsActivity : Activity() {
             val message = try {
                 EngineLicences.writeArchive(this) {
                     contentResolver.openOutputStream(uri, "wt")
-                        ?: throw IOException("Could not open the chosen file")
+                        ?: throw IOException(tr("Could not open the chosen file"))
                 }
-                "GeckoView notices saved."
+                tr("GeckoView notices saved.")
             } catch (_: IOException) {
-                "Couldn’t save the GeckoView notices."
+                tr("Couldn’t save the GeckoView notices.")
             } catch (_: SecurityException) {
-                "Couldn’t save the GeckoView notices."
+                tr("Couldn’t save the GeckoView notices.")
             }
             runOnUiThread { toast(message) }
         }
@@ -2734,9 +3076,9 @@ class SettingsActivity : Activity() {
         verseNote = try {
             val text = Verses.toMarkdown(ownVerses() ?: builtInVerses())
             contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
-            "Exported. Use the file as a template for your selection."
+            tr("Exported. Use the file as a template for your selection.")
         } catch (e: Exception) {
-            "Couldn't export the file."
+            tr("Couldn't export the file.")
         }
         draw()
     }
@@ -2745,18 +3087,18 @@ class SettingsActivity : Activity() {
         val text = try {
             readImport(uri)
         } catch (e: Exception) {
-            verseNote = "Couldn't read that file. Use a Markdown file up to 200 KB."; draw(); return
+            verseNote = tr("Couldn't read that file. Use a Markdown file up to 200 KB."); draw(); return
         }
         val sections = Verses.parseMarkdown(text)
-        verseNote = if (sections.isEmpty()) "No verses found in that file. Each verse needs a “### reference” " +
-            "line with its text under it, inside a “## translation” section."
+        verseNote = if (sections.isEmpty()) tr("No verses found in that file. Each verse needs a “### reference” " +
+            "line with its text under it, inside a “## translation” section.")
         else {
             setOwnVerses(text)
             val n = sections.sumOf { it.verses.size }
-            "Imported $n ${if (n == 1) "verse" else "verses"} in " + sections.joinToString(" and ") { it.translation } + "." +
+            tr("Imported {0} {1} in ", n, if (n == 1) "verse" else "verses") + sections.joinToString(" and ") { it.translation } + "." +
                 sections.filter { it.notice.isBlank() && Verses.notice(it.translation).isEmpty() }
-                    .takeIf { it.isNotEmpty() }?.let { m -> " No notice for " + m.joinToString(", ") { it.translation } +
-                        ": add one if its publisher asks for it." }.orEmpty()
+                    .takeIf { it.isNotEmpty() }?.let { m -> tr(" No notice for ") + m.joinToString(", ") { it.translation } +
+                        tr(": add one if its publisher asks for it.") }.orEmpty()
         }
         draw()
     }
@@ -2768,9 +3110,9 @@ class SettingsActivity : Activity() {
         val text = ListFile.encode(store.settings(), store.pending(), store.requests(), date, version, marks, store.requestInfo())
         saveNote = try {
             contentResolver.openOutputStream(uri, "wt")!!.use { it.write(text.toByteArray()) }
-            if (marks.isEmpty()) "Exported." else "Exported, with ${count(marks.size, "bookmark", "bookmarks")}."
+            if (marks.isEmpty()) tr("Exported.") else tr("Exported, with {0}.", count(marks.size, "bookmark", "bookmarks"))
         } catch (e: Exception) {
-            "Couldn't export the file."
+            tr("Couldn't export the file.")
         }
         draw()
     }
@@ -2782,14 +3124,14 @@ class SettingsActivity : Activity() {
         val text = try {
             readImport(uri, MAX_BACKUP)
         } catch (e: Exception) {
-            listNote = "Couldn't read that file. Use a Markdown file up to 1 MB."; listNoteIsProblem = true; draw(); return
+            listNote = tr("Couldn't read that file. Use a Markdown file up to 1 MB."); listNoteIsProblem = true; draw(); return
         }
         val c = ListFile.decode(text)
         if (unlocked) { chooseList(c); return }
         heldImport = c
         pinReturn = Screen.COPIES
         screen = Screen.ADMIN
-        listNote = "Enter the PIN to finish importing the copy you picked."
+        listNote = tr("Enter the PIN to finish importing the copy you picked.")
         listNoteIsProblem = false
         draw(resetScroll = true)
     }
@@ -2803,10 +3145,10 @@ class SettingsActivity : Activity() {
         if (!unlocked) return
         if (c.lists.isEmpty()) { importList(c, replace = false); return }
         var replace = false
-        settingsDialog().setTitle("How should this copy be used?")
-            .setSingleChoiceItems(arrayOf("Add selected sites and pages only\nKeep my current rules and hours", "Replace my lists and rules"), 0) { _, choice ->
+        settingsDialog().setTitle(tr("How should this copy be used?"))
+            .setSingleChoiceItems(arrayOf(tr("Add selected sites and pages only\nKeep my current rules and hours"), tr("Replace my lists and rules")), 0) { _, choice ->
                 replace = choice == 1
-            }.setNegativeButton("Cancel", null).setPositiveButton("Continue") { _, _ ->
+            }.setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Continue")) { _, _ ->
                 if (unlocked) importList(c, replace)
             }.show()
     }
@@ -2815,22 +3157,22 @@ class SettingsActivity : Activity() {
         val old = store.list() ?: Settings.starter
         val candidates = part.settings.allowedEntries().filter { !old.covers(it) && !old.explicitlyBlocks(it) }
         if (candidates.isEmpty()) {
-            listNote = "No new unblocked sites or pages to add." + addBookmarks()
+            listNote = tr("No new unblocked sites or pages to add.") + addBookmarks()
             draw()
             return
         }
         val checked = BooleanArray(candidates.size)
-        val names = candidates.map { it.listKey + if (it is Request.Site && it.entry.subdomains) "\nIncludes subdomains" else "" }
+        val names = candidates.map { it.listKey + if (it is Request.Site && it.entry.subdomains) tr("\nIncludes subdomains") else "" }
         fun updateSelection(dialog: AlertDialog) {
-            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text = if (checked.all { it }) "Deselect all" else "Select all"
+            dialog.getButton(AlertDialog.BUTTON_NEUTRAL).text = if (checked.all { it }) tr("Deselect all") else tr("Select all")
         }
-        val dialog = settingsDialog().setTitle("Choose entries to add")
+        val dialog = settingsDialog().setTitle(tr("Choose entries to add"))
             .setMultiChoiceItems(names.toTypedArray(), checked) { d, i, on ->
                 checked[i] = on
                 updateSelection(d as AlertDialog)
             }
-            .setNeutralButton("Select all", null)
-            .setNegativeButton("Cancel", null).setPositiveButton("Add", null).show()
+            .setNeutralButton(tr("Select all"), null)
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Add"), null).show()
         dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
             val check = checked.any { !it }
             checked.fill(check)
@@ -2840,13 +3182,13 @@ class SettingsActivity : Activity() {
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             if (!unlocked) { dialog.dismiss(); return@setOnClickListener }
             val selected = candidates.filterIndexed { i, _ -> checked[i] }.map { it.listKey }.toSet()
-            if (selected.isEmpty()) { toast("Choose at least one entry."); return@setOnClickListener }
+            if (selected.isEmpty()) { toast(tr("Choose at least one entry.")); return@setOnClickListener }
             val current = store.list() ?: Settings.starter
             val merged = current.addingFrom(part.settings, selected)
             dialog.dismiss()
             if (change(current, merged)) {
-                listNote = "Added " + count(merged.owners().size - current.owners().size, "entry", "entries") +
-                    ". Your existing rules are unchanged." + addBookmarks()
+                listNote = tr("Added ") + count(merged.owners().size - current.owners().size, tr("entry"), tr("entries")) +
+                    tr(". Your existing rules are unchanged.") + addBookmarks()
                 listNoteIsProblem = false
                 draw()
             }
@@ -2865,17 +3207,17 @@ class SettingsActivity : Activity() {
             if (c.bookmarks.isEmpty()) return ""
             val before = store.bookmarks()
             val after = Bookmark.merge(before, c.bookmarks)
-            if (after.size == before.size) return " Its bookmarks were already here."
+            if (after.size == before.size) return tr(" Its bookmarks were already here.")
             store.saveBookmarks(after)
-            return " Added ${count(after.size - before.size, "bookmark", "bookmarks")}."
+            return tr(" Added {0}.", count(after.size - before.size, "bookmark", "bookmarks"))
         }
         if (c.lists.isEmpty()) {
             addRequests()
             val marks = addBookmarks()
             listNote = when {
-                c.requests.isNotEmpty() -> "No list in that file, but its requests were added to Requests.$marks"
-                c.bookmarks.isNotEmpty() -> "No list in that file.$marks"
-                else -> "That file has no list in it" + if (c.unreadable > 0) " that can be read." else "."
+                c.requests.isNotEmpty() -> tr("No list in that file, but its requests were added to Requests.{0}", marks)
+                c.bookmarks.isNotEmpty() -> tr("No list in that file.{0}", marks)
+                else -> tr("That file has no list in it") + if (c.unreadable > 0) tr(" that can be read.") else "."
             }
             listNoteIsProblem = c.requests.isEmpty() && c.bookmarks.isEmpty()
             draw()
@@ -2885,14 +3227,14 @@ class SettingsActivity : Activity() {
         var chosen = false
         // Adding sites is selective. A full restore includes the saved bookmarks by default.
         val withBookmarks = if (c.bookmarks.isEmpty()) null else CheckBox(this).apply {
-            text = "Also add its ${count(c.bookmarks.size, "bookmark", "bookmarks")}"
+            text = tr("Also add its {0}", count(c.bookmarks.size, "bookmark", "bookmarks"))
             textSize = 16f
             setTextColor(Ui.INK)
             minHeight = dp(48)
             isChecked = replace
         }
         val chooser = settingsDialog()
-            .setTitle(if (replace) "Replace with which list?" else "Add from which list?")
+            .setTitle(if (replace) tr("Replace with which list?") else tr("Add from which list?"))
             .apply { withBookmarks?.let { setView(column().apply { setPadding(dp(20), dp(4), dp(20), 0); addView(it) }) } }
             .setItems(names) { _, i ->
                 chosen = true
@@ -2906,26 +3248,26 @@ class SettingsActivity : Activity() {
                 val new = part.settings.keepingLimitIds(old)
                 fun save(optOut: Boolean = false) {
                     if (!change(old, new, recordOrder = false, beforeSave = { saveSafeBrowsingOptOut(optOut) })) {
-                        listNote = "“${part.name}” wasn't imported: $listNote"
+                        listNote = tr("“{0}” wasn't imported: {1}", part.name, listNote)
                         draw()
                         return
                     }
                     addRequests()
                     val marks = if (withBookmarks?.isChecked == true) addBookmarks() else ""
-                    val opens = if (store.tick(waitingClock()) != null) "It opens when the first ${Waiting.HOURS} hours are up."
-                        else "It's in effect now."
-                    listNote = "Imported and saved “${part.name}” (${ListFile.summary(part.settings)}). $opens$marks" +
-                        if (c.unreadable > 0) " Part of the file couldn't be read and was left out." else ""
+                    val opens = if (store.tick(waitingClock()) != null) tr("It opens when the first {0} hours are up.", Waiting.HOURS)
+                        else tr("It's in effect now.")
+                    listNote = tr("Imported and saved “{0}” ({1}). {2}{3}", part.name, ListFile.summary(part.settings), opens, marks) +
+                        if (c.unreadable > 0) tr(" Part of the file couldn't be read and was left out.") else ""
                     listNoteIsProblem = false
                     draw()
                 }
                 // The file may be old or edited by hand, so the trusted partner sees what it changes first.
                 val changes = AdminReview.changes(old, new)
                 // A copy that turns general access on asks the trusted partner first, as Browser mode does.
-                settingsDialog().setTitle("Replace your lists and rules?")
-                    .setMessage("This will replace your allowlist, blocks, schedules and site rules with “${part.name}”.\n\n" +
-                        if (changes.isEmpty()) "Nothing would change." else "What changes:\n" + changes.joinToString("\n") { "• $it" })
-                    .setNegativeButton("Cancel", null).setPositiveButton("Replace") { _, _ ->
+                settingsDialog().setTitle(tr("Replace your lists and rules?"))
+                    .setMessage(tr("This will replace your allowlist, blocks, schedules and site rules with “{0}”.\n\n", part.name) +
+                        if (changes.isEmpty()) tr("Nothing would change.") else tr("What changes:\n") + changes.joinToString("\n") { "• $it" })
+                    .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Replace")) { _, _ ->
                         if (unlocked) {
                             if (old.generalAccessGroup == null && new.generalAccessGroup != null)
                                 confirmGeneralAccess(new, ::save) { draw() }
@@ -2933,16 +3275,16 @@ class SettingsActivity : Activity() {
                         }
                     }.show()
             }
-            .setNegativeButton("Cancel", null)
+            .setNegativeButton(tr("Cancel"), null)
             .setOnDismissListener {
                 if (chosen) return@setOnDismissListener
-                listNote = "Nothing was imported."
+                listNote = tr("Nothing was imported.")
                 listNoteIsProblem = true
                 draw()
             }
             .create()
         val hasSchedule = replace && c.lists.any { it.settings.timeGroups.isNotEmpty() }
-        if (hasSchedule) showGroupDialog(store.list() ?: Settings.starter, chooser, "Review backup") else chooser.show()
+        if (hasSchedule) showGroupDialog(store.list() ?: Settings.starter, chooser, tr("Review backup")) else chooser.show()
     }
 
     private fun readImport(uri: Uri, maxBytes: Int = MAX_FILE): String =
@@ -2959,18 +3301,18 @@ class SettingsActivity : Activity() {
             openScreen(Screen.BROWSER, page)
         }
         val theme = Ui.themeChoice(this@SettingsActivity)
-        val palette = if (theme.mode != BrowserTheme.Mode.LIGHT && theme.pureBlack) " · Pure black" else ""
-        val bar = if (prefs.getBoolean("bar-bottom", false)) "Bottom" else "Top"
+        val palette = if (theme.mode != BrowserTheme.Mode.LIGHT && theme.pureBlack) tr(" · Pure black") else ""
+        val bar = if (prefs.getBoolean("bar-bottom", false)) tr("Bottom") else tr("Top")
         addView(section(
-            link(BrowserPage.APPEARANCE, R.drawable.ic_tune, theme.mode.label + palette + " · Text size"),
-            link(BrowserPage.ADDRESS_BAR, R.drawable.ic_find, "$bar · Gestures and search"),
-            link(BrowserPage.TABS, R.drawable.ic_duplicate, if (TAB_PREVIEWS_AVAILABLE) "Reader, previews and cookies" else "Reader and cookies"),
-            link(BrowserPage.NEW_TAB, R.drawable.ic_app, "Frequent sites and bookmark order"),
+            link(BrowserPage.APPEARANCE, R.drawable.ic_tune, theme.mode.label + palette + tr(" · Text size")),
+            link(BrowserPage.ADDRESS_BAR, R.drawable.ic_find, tr("{0} · Gestures and search", bar)),
+            link(BrowserPage.TABS, R.drawable.ic_duplicate, if (TAB_PREVIEWS_AVAILABLE) tr("Reader, previews and cookies") else tr("Reader and cookies")),
+            link(BrowserPage.NEW_TAB, R.drawable.ic_app, tr("Frequent sites and bookmark order")),
         ))
         addView(section(
-            link(BrowserPage.PRIVACY, R.drawable.ic_shield, "Secure DNS and tracking protection"),
-            link(BrowserPage.MEDIA, R.drawable.ic_speech_resume, "Playback, quality and captions"),
-            link(BrowserPage.VERSES, R.drawable.ic_reader, "Daily passage and verse files"),
+            link(BrowserPage.PRIVACY, R.drawable.ic_shield, tr("Secure DNS and tracking protection")),
+            link(BrowserPage.MEDIA, R.drawable.ic_speech_resume, tr("Playback, quality and captions")),
+            link(BrowserPage.VERSES, R.drawable.ic_reader, tr("Daily passage and verse files")),
         ), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(16) })
     }
 
@@ -3004,31 +3346,31 @@ class SettingsActivity : Activity() {
             if (Ui.paletteFor(this) == Ui.palette) draw() else recreate()
         }
 
-        box.addView(heading("Theme"))
+        box.addView(heading(tr("Theme")))
         val panel = settingsPanel()
         box.addView(panel)
         panel.addView(choice(BrowserTheme.Mode.entries.map { it.key to it.label }, theme.mode.key) { key ->
             saveTheme(theme.copy(mode = BrowserTheme.Mode.entries.first { it.key == key }))
         })
         if (theme.mode != BrowserTheme.Mode.LIGHT) {
-            panel.addView(switch("Use pure black in dark mode", theme.pureBlack) { on ->
+            panel.addView(switch(tr("Use pure black in dark mode"), theme.pureBlack) { on ->
                 saveTheme(theme.copy(pureBlack = on))
             })
-            panel.addView(optionNote("Turn off for dark gray backgrounds."))
+            panel.addView(optionNote(tr("Turn off for dark gray backgrounds.")))
         }
         if (Ui.black) box.addView(OledBackgrounds.controls(this))
 
-        box.addView(heading("Web text size"))
-        val sizes = listOf(0 to "Follow phone", 85 to "85%", 100 to "100%", 125 to "125%", 150 to "150%")
+        box.addView(heading(tr("Web text size")))
+        val sizes = listOf(0 to tr("Follow phone"), 85 to "85%", 100 to "100%", 125 to "125%", 150 to "150%")
         val selectedSize = sizes.firstOrNull { it.first == prefs.getInt("web-text-size", 0) } ?: sizes.first()
         box.addView(Ui.button(this, selectedSize.second) {
-            settingsDialog().setTitle("Web text size")
+            settingsDialog().setTitle(tr("Web text size"))
                 .setSingleChoiceItems(sizes.map { it.second }.toTypedArray(), sizes.indexOf(selectedSize)) { dialog, index ->
                     prefs.edit().putInt("web-text-size", sizes[index].first).apply()
                     dialog.dismiss()
                     draw()
                 }
-                .setNegativeButton("Cancel", null).show()
+                .setNegativeButton(tr("Cancel"), null).show()
         })
         return box
     }
@@ -3038,17 +3380,17 @@ class SettingsActivity : Activity() {
         val prefs = Ui.prefs(this)
         val panel = settingsPanel()
         box.addView(panel)
-        panel.addView(switch("Hide address bar when scrolling", prefs.getBoolean(BrowserScroll.HIDE, true)) {
+        panel.addView(switch(tr("Hide address bar when scrolling"), prefs.getBoolean(BrowserScroll.HIDE, true)) {
             prefs.edit().putBoolean(BrowserScroll.HIDE, it).apply()
         })
-        panel.addView(switch("Pull down to reload", prefs.getBoolean(BrowserScroll.PULL, true)) {
+        panel.addView(switch(tr("Pull down to reload"), prefs.getBoolean(BrowserScroll.PULL, true)) {
             prefs.edit().putBoolean(BrowserScroll.PULL, it).apply()
         })
         val bottom = prefs.getBoolean("bar-bottom", false)
-        val bottomNote = optionNote("Easier to reach with the keyboard open.").apply {
+        val bottomNote = optionNote(tr("Easier to reach with the keyboard open.")).apply {
             visibility = if (bottom) View.VISIBLE else View.GONE
         }
-        panel.addView(choice(listOf("top" to "At the top", "bottom" to "At the bottom"), if (bottom) "bottom" else "top") { v ->
+        panel.addView(choice(listOf("top" to tr("At the top"), "bottom" to tr("At the bottom")), if (bottom) "bottom" else "top") { v ->
             val atBottom = v == "bottom"
             prefs.edit().putBoolean("bar-bottom", atBottom).commit()
             bottomNote.visibility = if (atBottom) View.VISIBLE else View.GONE
@@ -3056,39 +3398,39 @@ class SettingsActivity : Activity() {
         panel.addView(bottomNote)
         val swiping = prefs.getBoolean(TabSwipe.ENABLED, true)
         val reversed = prefs.getBoolean(TabSwipe.REVERSED, false)
-        fun swipeHint(reverse: Boolean) = (if (reverse) "Swipe left to move farther from the bar in Tabs, right to move closer."
-            else "Swipe right to move farther from the bar in Tabs, left to move closer.") +
-            " Start on the address bar or its thin line. Slide back to cancel."
+        fun swipeHint(reverse: Boolean) = (if (reverse) tr("Swipe left to move farther from the bar in Tabs, right to move closer.")
+            else tr("Swipe right to move farther from the bar in Tabs, left to move closer.")) +
+            tr(" Start on the address bar or its thin line. Slide back to cancel.")
         val directions = optionNote(swipeHint(reversed))
         val swipeOptions = column().apply {
             setPaddingRelative(dp(16), 0, 0, 0)
             visibility = if (swiping) View.VISIBLE else View.GONE
-            addView(switch("Reverse swipe direction", reversed) {
+            addView(switch(tr("Reverse swipe direction"), reversed) {
                 prefs.edit().putBoolean(TabSwipe.REVERSED, it).apply()
                 directions.text = swipeHint(it)
             })
             addView(directions)
         }
-        panel.addView(switch("Switch tabs with a swipe", swiping) {
+        panel.addView(switch(tr("Switch tabs with a swipe"), swiping) {
             prefs.edit().putBoolean(TabSwipe.ENABLED, it).apply()
             swipeOptions.visibility = if (it) View.VISIBLE else View.GONE
         })
         panel.addView(swipeOptions)
-        panel.addView(switch("Complete addresses as you type", prefs.getBoolean(AddressCompletion.PREF, true)) {
+        panel.addView(switch(tr("Complete addresses as you type"), prefs.getBoolean(AddressCompletion.PREF, true)) {
             prefs.edit().putBoolean(AddressCompletion.PREF, it).commit()
         })
-        panel.addView(Ui.foldText(this, "How completion works", "Fills in the rest of a site’s address from your list, open tabs, bookmarks and, with " +
-            "history on, sites you’ve visited. Only addresses that can open now appear. Completion happens on this phone."))
+        panel.addView(Ui.foldText(this, tr("How completion works"), tr("Fills in the rest of a site’s address from your list, open tabs, bookmarks and, with " +
+            "history on, sites you’ve visited. Only addresses that can open now appear. Completion happens on this phone.")))
 
-        box.addView(heading("Address bar search"))
+        box.addView(heading(tr("Address bar search")))
         val provider = AddressSearch.from(prefs.getString(AddressSearch.PREF, null))
         box.addView(choice(AddressSearch.entries.map { it.name to it.label }, provider.name) { selected ->
             prefs.edit().putString(AddressSearch.PREF, selected).apply()
         })
-        box.addView(optionNote("The browser sends search terms only when you submit a search during general access and your rules allow the provider. " +
-            "Choose Address only to turn off search."))
-        box.addView(Ui.button(this, "Edit menu") { editMenu(this, MenuLayout.read(prefs.getString(MenuLayout.KEY, null))) {} })
-        box.addView(DefaultBrowser.control(this, "In Android Settings, open Apps › Default apps › Browser app and choose Allowlist Browser.", false))
+        box.addView(optionNote(tr("The browser sends search terms only when you submit a search during general access and your rules allow the provider. " +
+            "Choose Address only to turn off search.")))
+        box.addView(Ui.button(this, tr("Edit menu")) { editMenu(this, MenuLayout.read(prefs.getString(MenuLayout.KEY, null))) {} })
+        box.addView(DefaultBrowser.control(this, tr("In Android Settings, open Apps › Default apps › Browser app and choose Allowlist Browser."), false))
         return box
     }
 
@@ -3102,59 +3444,59 @@ class SettingsActivity : Activity() {
             previewOptions.visibility = if (SavedPreviews.available(prefs)) View.VISIBLE else View.GONE
             if (!SavedPreviews.enabled(this)) SavedPreviews.clear(this)
         }
-        panel.addView(switch("Reopen tabs from last time", prefs.getBoolean("reopen-tabs", true)) {
+        panel.addView(switch(tr("Reopen tabs from last time"), prefs.getBoolean("reopen-tabs", true)) {
             prefs.edit().putBoolean("reopen-tabs", it).commit()
             refreshPreviews()
         })
         panel.addView(newTabReaderSwitch(this))
-        panel.addView(Ui.foldText(this, "Tab groups", "Hold the tab count or tap Groups in Tabs. Choose one or more groups for the same tab. " +
+        panel.addView(Ui.foldText(this, tr("Tab groups"), tr("Hold the tab count or tap Groups in Tabs. Choose one or more groups for the same tab. " +
             "Select a group in Tabs to filter the list and swipe through its tabs. Choose All to see every tab. " +
-            "Hold a group name to rename it, change its color or delete the group. Deleting a group leaves the tabs open."))
+            "Hold a group name to rename it, change its color or delete the group. Deleting a group leaves the tabs open.")))
         if (TAB_PREVIEWS_AVAILABLE) {
-            panel.addView(switch("Tab previews", prefs.getBoolean(TAB_PREVIEWS_PREF, TAB_PREVIEWS_DEFAULT)) {
+            panel.addView(switch(tr("Tab previews"), prefs.getBoolean(TAB_PREVIEWS_PREF, TAB_PREVIEWS_DEFAULT)) {
                 prefs.edit().putBoolean(TAB_PREVIEWS_PREF, it).apply()
                 refreshPreviews()
             })
-            panel.addView(optionNote("Hold a tab and slide to preview others. Lift to open or slide to Cancel."))
-            previewOptions.addView(switch(SavedPreviews.LABEL, prefs.getBoolean(SavedPreviews.PREF, true)) {
+            panel.addView(optionNote(tr("Hold a tab and slide to preview others. Lift to open or slide to Cancel.")))
+            previewOptions.addView(switch(tr(SavedPreviews.LABEL), prefs.getBoolean(SavedPreviews.PREF, true)) {
                 prefs.edit().putBoolean(SavedPreviews.PREF, it).commit()
                 refreshPreviews()
             })
-            previewOptions.addView(optionNote("Keep the ${PreviewFiles.MAX_SAVED} most recent opening pictures encrypted on this phone. " +
-                "They can show personal details. Turning this off deletes saved pictures."))
+            previewOptions.addView(optionNote(tr("Keep the {0} most recent opening pictures encrypted on this phone. They can show personal details. Turning this off deletes saved pictures.", PreviewFiles.MAX_SAVED)))
             previewOptions.visibility = if (SavedPreviews.available(prefs)) View.VISIBLE else View.GONE
             panel.addView(previewOptions)
         }
-        panel.addView(switch("Show temporary tab option", prefs.getBoolean(TEMPORARY_TABS_PREF, false)) {
+        panel.addView(switch(tr("Show temporary tab option"), prefs.getBoolean(TEMPORARY_TABS_PREF, false)) {
             prefs.edit().putBoolean(TEMPORARY_TABS_PREF, it).apply()
         })
-        panel.addView(text("In Tabs, use the arrow beside New tab to open a separate login. Closing the last temporary tab ends that session.", 14f)
+        panel.addView(text(tr("In Tabs, use the arrow beside New tab to open a separate login. Closing the last temporary tab ends that session."), 14f)
             .apply { setTextColor(Ui.GREY) })
-        panel.addView(switch("Copy URLs button in Tabs", prefs.getBoolean(COPY_URLS_PREF, false)) {
+        panel.addView(switch(tr("Copy URLs button in Tabs"), prefs.getBoolean(COPY_URLS_PREF, false)) {
             prefs.edit().putBoolean(COPY_URLS_PREF, it).apply()
         })
-        panel.addView(text("Copies the open tabs’ addresses as a Markdown list. Temporary tabs are excluded.", 14f).apply { setTextColor(Ui.GREY) })
+        panel.addView(text(tr("Copies the open tabs’ addresses as a Markdown list. Temporary tabs are excluded."), 14f).apply { setTextColor(Ui.GREY) })
 
-        box.addView(heading("Site data"))
-        box.addView(switch("Clear cookies and site data each time the browser starts", prefs.getBoolean("clear-on-start", false)) {
+        box.addView(heading(tr("Site data")))
+        box.addView(switch(tr("Clear cookies and site data each time the browser starts"), prefs.getBoolean("clear-on-start", false)) {
             prefs.edit().putBoolean("clear-on-start", it).commit()
             refreshPreviews()
         })
-        box.addView(Ui.foldText(this, "What this does", "Sites forget you whenever the browser starts fresh: you're " +
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Sites forget you whenever the browser starts fresh: you're " +
             "signed out, and their saved settings and stored pages are gone. The restart after the list changes " +
-            "doesn't clear anything."))
-        box.addView(Ui.button(this, "Clear cookies and site data now") {
+            "doesn't clear anything.")))
+        box.addView(Ui.button(this, tr("Clear cookies and site data now")) {
             settingsDialog()
-                .setTitle("Clear cookies and site data?")
-                .setMessage("You'll be signed out of every site, and open pages may need to be reloaded.")
-                .setPositiveButton("Clear") { _, _ ->
+                .setTitle(tr("Clear cookies and site data?"))
+                .setMessage(tr("You'll be signed out of every site, and open pages may need to be reloaded."))
+                .setPositiveButton(tr("Clear")) { _, _ ->
                     SavedPreviews.clear(this)
+                    ProtectedVideoReminders(Ui.prefs(this)).clear()
                     val engine = MainActivity.engine()
-                    if (engine == null) toast("Open the browser first.")
+                    if (engine == null) toast(tr("Open the browser first."))
                     else engine.storageController.clearData(StorageController.ClearFlags.ALL)
-                        .accept({ runOnUiThread { toast("Cleared.") } }, { runOnUiThread { toast("Couldn't clear everything.") } })
+                        .accept({ runOnUiThread { toast(tr("Cleared.")) } }, { runOnUiThread { toast(tr("Couldn't clear everything.")) } })
                 }
-                .setNegativeButton("Cancel", null)
+                .setNegativeButton(tr("Cancel"), null)
                 .show()
         })
         return box
@@ -3164,38 +3506,38 @@ class SettingsActivity : Activity() {
         val box = column()
         val prefs = Ui.prefs(this)
         val firstSection = StartFirst.of(prefs.getString(StartFirst.PREF, null))
-        box.addView(Ui.button(this, "Show first · ${firstSection.label}") {
-            settingsDialog().setTitle("Show first on the new tab page")
+        box.addView(Ui.button(this, tr("Show first · {0}", firstSection.label)) {
+            settingsDialog().setTitle(tr("Show first on the new tab page"))
                 .setSingleChoiceItems(StartFirst.entries.map { it.label }.toTypedArray(), firstSection.ordinal) { dialog, which ->
                     prefs.edit().putString(StartFirst.PREF, StartFirst.entries[which].pref).apply()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         })
-        box.addView(Ui.foldText(this, "Frequent", "With Save browsing history on, the new tab page lists up to ten " +
+        box.addView(Ui.foldText(this, tr("Frequent"), tr("With Save browsing history on, the new tab page lists up to ten " +
             "sites you come back to, each by the site’s name, opening its front page. Where your list opens only some " +
             "of a site’s pages, it opens the page you visit most there. Sites you visit on more days rank " +
             "higher than ones you visit many times in one day, and recent days count more. Only pages your list opens " +
-            "are shown. Clear history clears it too."))
+            "are shown. Clear history clears it too.")))
         val order = StartOrder.of(prefs.getString(StartOrder.PREF, null))
-        box.addView(Ui.button(this, "Order · ${order.label}") {
-            settingsDialog().setTitle("Order bookmarks and sites")
+        box.addView(Ui.button(this, tr("Order · {0}", order.label)) {
+            settingsDialog().setTitle(tr("Order bookmarks and sites"))
                 .setSingleChoiceItems(StartOrder.entries.map { it.label }.toTypedArray(), order.ordinal) { dialog, which ->
                     prefs.edit().putString(StartOrder.PREF, StartOrder.entries[which].pref).apply()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         })
-        box.addView(Ui.button(this, "Reset most-used counts") {
+        box.addView(Ui.button(this, tr("Reset most-used counts")) {
             settingsDialog()
-                .setTitle("Reset most-used counts?")
-                .setMessage("Bookmarks and sites on the new tab page start again from no visits, so Most used first " +
-                    "begins again from what you use next. Nothing else is cleared.")
-                .setPositiveButton("Reset") { _, _ -> store.clearUsage(); toast("Counts reset.") }
-                .setNegativeButton("Cancel", null)
+                .setTitle(tr("Reset most-used counts?"))
+                .setMessage(tr("Bookmarks and sites on the new tab page start again from no visits, so Most used first " +
+                    "begins again from what you use next. Nothing else is cleared."))
+                .setPositiveButton(tr("Reset")) { _, _ -> store.clearUsage(); toast(tr("Counts reset.")) }
+                .setNegativeButton(tr("Cancel"), null)
                 .show()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        box.addView(text("Also on the new tab page: Reorder, beside the order.", 14f).apply { setTextColor(Ui.GREY) })
+        box.addView(text(tr("Also on the new tab page: Reorder, beside the order."), 14f).apply { setTextColor(Ui.GREY) })
         return box
     }
 
@@ -3203,60 +3545,60 @@ class SettingsActivity : Activity() {
         val box = column()
         val prefs = Ui.prefs(this)
         val dns = SecureDns.from(prefs.getString(SecureDns.KEY, null))
-        box.addView(Ui.button(this, "Secure DNS · ${dns.label}") {
-            settingsDialog().setTitle("Secure DNS")
+        box.addView(Ui.button(this, tr("Secure DNS · {0}", dns.label)) {
+            settingsDialog().setTitle(tr("Secure DNS"))
                 .setSingleChoiceItems(SecureDns.entries.map { it.label }.toTypedArray(), dns.ordinal) { dialog, which ->
                     prefs.edit().putString(SecureDns.KEY, SecureDns.entries[which].name).apply()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         })
-        box.addView(Ui.foldText(this, "How Secure DNS works", "A chosen provider receives domain lookups over HTTPS. " +
+        box.addView(Ui.foldText(this, tr("How Secure DNS works"), tr("A chosen provider receives domain lookups over HTTPS. " +
             "Sites may stop loading if that provider is blocked. Your network can still see destination IP addresses. " +
-            "Use phone settings to follow Android’s DNS choices. Admin previews always use the phone’s DNS. Changes restart the browser."))
-        box.addView(heading("Tracking protection"))
+            "Use phone settings to follow Android’s DNS choices. Admin previews always use the phone’s DNS. Changes restart the browser.")))
+        box.addView(heading(tr("Tracking protection")))
         fun privacy(key: String, default: Boolean, label: String, more: String? = null) {
             box.addView(switch(label, prefs.getBoolean(key, default)) {
                 prefs.edit().putBoolean(key, it).commit()
                 if (key == "private" && !SavedPreviews.enabled(this)) SavedPreviews.clear(this)
             })
-            more?.let { box.addView(Ui.foldText(this, "What this does", it)) }
+            more?.let { box.addView(Ui.foldText(this, tr("What this does"), it)) }
         }
-        privacy(MainActivity.SKIP_REDIRECTS, true, "Skip tracking redirects", "Some links pass through a tracking " +
+        privacy(MainActivity.SKIP_REDIRECTS, true, tr("Skip tracking redirects"), tr("Some links pass through a tracking " +
             "address first, such as google.com/url or l.facebook.com, which records the click and sends you on. " +
             "The browser goes straight to where the link leads. Those addresses are rarely on a list, so without " +
-            "this such links stay closed even when the site they lead to is allowed.")
-        privacy(MainActivity.REMOVE_TRACKING, true, "Remove tracking from links you open", "Takes out the parts of an " +
+            "this such links stay closed even when the site they lead to is allowed."))
+        privacy(MainActivity.REMOVE_TRACKING, true, tr("Remove tracking from links you open"), tr("Takes out the parts of an " +
             "address that tell a site who clicked or shared it, such as fbclid, gclid or YouTube's si, before the " +
-            "page opens. The page is the same. Campaign tags and referral codes stay; Copy clean link removes those too.")
-        privacy(CookieNotices.PREF, true, "Hide cookie notices", "Hides the notices sites show about cookies and " +
+            "page opens. The page is the same. Campaign tags and referral codes stay; Copy clean link removes those too."))
+        privacy(CookieNotices.PREF, true, tr("Hide cookie notices"), tr("Hides the notices sites show about cookies and " +
             "consent, without answering them. Where one covers the page until you choose, the browser chooses the " +
-            "refusal it offers, such as Reject all or Necessary only. It never accepts. Turn this off to answer them yourself.")
-        box.addView(heading("Browser and site data"))
+            "refusal it offers, such as Reject all or Necessary only. It never accepts. Turn this off to answer them yourself."))
+        box.addView(heading(tr("Browser and site data")))
         val desktopEnabled = prefs.getBoolean(MainActivity.DESKTOP_ENABLED, true)
-        val desktopDefault = switch("Ask for desktop sites in new tabs", prefs.getBoolean("desktop", false)) {
+        val desktopDefault = switch(tr("Ask for desktop sites in new tabs"), prefs.getBoolean("desktop", false)) {
             prefs.edit().putBoolean("desktop", it).apply()
         }.apply { visibility = if (desktopEnabled) View.VISIBLE else View.GONE }
-        box.addView(switch("Allow desktop mode", desktopEnabled) { enabled ->
+        box.addView(switch(tr("Allow desktop mode"), desktopEnabled) { enabled ->
             prefs.edit().putBoolean(MainActivity.DESKTOP_ENABLED, enabled).apply()
             desktopDefault.visibility = if (enabled) View.VISIBLE else View.GONE
         })
-        box.addView(text(Ui.menuReference(this, "Open ⋮ and hold Reload to switch Desktop site on or off for this tab. Hold it again for rotation and Fit 16:9 game. Pinch to zoom and drag with two fingers to pan. Turning off desktop mode returns all tabs to mobile view.", 14f, Ui.GREY), 14f).apply {
+        box.addView(text(Ui.menuReference(this, tr("Open ⋮ and hold Reload to switch Desktop site on or off for this tab. Hold it again for rotation and Fit 16:9 game. Pinch to zoom and drag with two fingers to pan. Turning off desktop mode returns all tabs to mobile view."), 14f, Ui.GREY), 14f).apply {
             setTextColor(Ui.GREY)
         })
         box.addView(desktopDefault)
-        box.addView(text("The browser restarts itself to apply the switches below when you go back to it.", 14f).apply {
+        box.addView(text(tr("The browser restarts itself to apply the switches below when you go back to it."), 14f).apply {
             setTextColor(Ui.GREY); setPadding(0, dp(12), 0, 0)
         })
-        privacy("gpc", true, "Ask sites not to sell or share my data (Global Privacy Control)",
-            "Sends a signal with every visit. In some places sites must honor it by law; elsewhere it's a request.")
-        privacy("webrtc-off", true, "Block WebRTC", "WebRTC lets pages connect directly to other devices, and it can " +
-            "reveal your IP address even when other connections are hidden. Video calls are already off.")
-        privacy("autoplay-off", true, "Block autoplay", "Video and sound start only when you tap play.")
-        privacy("rfp", false, "Stronger fingerprint protection", "Makes this phone harder to tell apart from others by " +
-            "its screen, fonts and settings. Some sites may break, and clocks on pages may show UTC instead of your time zone.")
-        privacy("private", false, "Use temporary site data", "Cookies and site data last only until the browser " +
-            "closes, so you're signed out of every site each time it starts. Bookmarks, open tabs and History are still kept.")
+        privacy("gpc", true, tr("Ask sites not to sell or share my data (Global Privacy Control)"),
+            tr("Sends a signal with every visit. In some places sites must honor it by law; elsewhere it's a request."))
+        privacy("webrtc-off", true, tr("Block WebRTC"), tr("WebRTC lets pages connect directly to other devices, and it can " +
+            "reveal your IP address even when other connections are hidden. Video calls are already off."))
+        privacy("autoplay-off", true, tr("Block autoplay"), tr("Video and sound start only when you tap play."))
+        privacy("rfp", false, tr("Stronger fingerprint protection"), tr("Makes this phone harder to tell apart from others by " +
+            "its screen, fonts and settings. Some sites may break, and clocks on pages may show UTC instead of your time zone."))
+        privacy("private", false, tr("Use temporary site data"), tr("Cookies and site data last only until the browser " +
+            "closes, so you're signed out of every site each time it starts. Bookmarks, open tabs and History are still kept."))
         // Only in builds with the makers' own Google key (see SafeBrowsing). One switch per browser
         // mode, each keeping its own choice. Its note stays open: Google asks that people see it
         // before turning this on.
@@ -3268,38 +3610,38 @@ class SettingsActivity : Activity() {
                     prefs.edit().putBoolean(SafeBrowsing.pref(general), it).commit()
                 })
             }
-            box.addView(text("Browser mode now: " + (if (activeList().generalAccessGroup != null) "General access" else
-                "Allowlist only") + ".", 14f).apply { setTextColor(Ui.GREY) })
+            box.addView(text(tr("Browser mode now: ") + (if (activeList().generalAccessGroup != null) tr("General access") else
+                tr("Allowlist only")) + ".", 14f).apply { setTextColor(Ui.GREY) })
             box.addView(text(SafeBrowsing.SETTING_NOTE, 14f).apply { setTextColor(Ui.GREY); setPadding(0, dp(8), 0, 0) })
         }
 
-        box.addView(Ui.foldText(this, "Always on", "• https only: plain http pages are upgraded or refused.\n" +
+        box.addView(Ui.foldText(this, tr("Always on"), tr("• https only: plain http pages are upgraded or refused.\n" +
             "• Other sites see only the name of the site a link came from, never the page.\n" +
             "• Trackers are blocked, and each site's cookies are kept to that site.\n" +
-            "• No site gets your location, camera, microphone or notifications.\n" +
-            (if (MainActivity.safeBrowsingAvailable) "• Telemetry is off. Safe Browsing follows its switches under Privacy, " +
-                "one per browser mode: by default on with general access, off with Allowlist only."
-            else "• Safe Browsing and telemetry are off.") + " Sites on your list can still serve risky content."))
+            "• No site gets your location, camera, microphone or notifications.\n") +
+            (if (MainActivity.safeBrowsingAvailable) tr("• Telemetry is off. Safe Browsing follows its switches under Privacy, " +
+                "one per browser mode: by default on with general access, off with Allowlist only.")
+            else tr("• Safe Browsing and telemetry are off.")) + tr(" Sites on your list can still serve risky content.")))
         return box
     }
 
     private fun mediaSettings(): View {
         val box = column()
         val prefs = Ui.prefs(this)
-        box.addView(heading("Music"))
-        box.addView(switch("Keep playing with the screen locked or in another app", prefs.getBoolean("background-audio", true)) {
+        box.addView(heading(tr("Music")))
+        box.addView(switch(tr("Keep playing with the screen locked or in another app"), prefs.getBoolean("background-audio", true)) {
             prefs.edit().putBoolean("background-audio", it).commit()
         })
-        box.addView(Ui.foldText(this, "What this does", "Music from a listed page, such as a Bandcamp album, keeps " +
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Music from a listed page, such as a Bandcamp album, keeps " +
             "playing when the screen locks or you switch apps. The controls show on the lock screen and in the " +
             "pull-down, and headphone buttons work. Another app's music pauses it. Some sites, such as YouTube, " +
             "pause their videos when the screen locks. Off: sound stops when the browser leaves the screen, " +
-            "except a video in the small window."))
+            "except a video in the small window.")))
 
-        box.addView(heading("Playback buttons"))
+        box.addView(heading(tr("Playback buttons")))
         for (side in PlaybackSide.values()) {
             val choices = side.choices.map {
-                if (it == side.track) "${it.label} when available" else "${kotlin.math.abs(it.seconds)} seconds"
+                if (it == side.track) tr("{0} when available", it.label) else tr("{0} seconds", kotlin.math.abs(it.seconds))
             }.toTypedArray()
             val current = side.choices.indexOf(side.read(prefs))
             box.addView(Ui.button(this, "${side.title} · ${choices[current]}") {
@@ -3309,51 +3651,56 @@ class SettingsActivity : Activity() {
                     FullScreenVideo.lent?.fill?.refresh()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
-        box.addView(text("Also used in YouTube full screen, picture-in-picture and with headphones. When a site doesn’t offer Previous or Next, " +
-            "Back jumps 15 seconds and Forward jumps 30 seconds if the player allows it.", 14f).apply {
+        box.addView(text(tr("Also used in YouTube full screen, picture-in-picture and with headphones. When a site doesn’t offer Previous or Next, " +
+            "Back jumps 15 seconds and Forward jumps 30 seconds if the player allows it."), 14f).apply {
             setTextColor(Ui.GREY)
             setPadding(0, dp(8), 0, 0)
         })
 
-        box.addView(heading("Video"))
+        box.addView(heading(tr("Video")))
         val quality = VideoQuality.cap(this)
-        box.addView(Ui.button(this, "Video quality · up to ${VideoQuality.label(quality)}") {
-            settingsDialog().setTitle("Highest video quality")
-                .setSingleChoiceItems(VideoQuality.CHOICES.map { (if (it == 0) "" else "Up to ") + VideoQuality.label(it) }.toTypedArray(),
+        box.addView(Ui.button(this, tr("Video quality · up to {0}", VideoQuality.label(quality))) {
+            settingsDialog().setTitle(tr("Highest video quality"))
+                .setSingleChoiceItems(VideoQuality.CHOICES.map { (if (it == 0) "" else tr("Up to ")) + VideoQuality.label(it) }.toTypedArray(),
                     VideoQuality.CHOICES.indexOf(quality)) { dialog, which ->
                     prefs.edit().putInt(VideoQuality.PREF, VideoQuality.CHOICES[which]).apply()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         })
-        box.addView(Ui.foldText(this, "What this does", "Videos play at this quality or lower, which uses less data. " +
+        box.addView(Ui.foldText(this, tr("What this does"), tr("Videos play at this quality or lower, which uses less data. " +
             "Below it, a site still lowers the quality on a slow connection. On YouTube, choosing a higher quality in " +
             "the video's own settings holds for that video. Other sites' players usually follow it, but some choose for " +
-            "themselves. A change applies to pages opened or reloaded after it."))
+            "themselves. A change applies to pages opened or reloaded after it.")))
         val captionSize = CaptionSize.read(prefs)
-        box.addView(Ui.button(this, "YouTube caption size · ${captionSize.label}") {
+        box.addView(Ui.button(this, tr("YouTube caption size · {0}", captionSize.label)) {
             val choices = CaptionSize.entries.map { size ->
                 android.text.SpannableString(size.label).apply {
                     setSpan(android.text.style.RelativeSizeSpan(size.pixels / CaptionSize.MEDIUM.pixels.toFloat()),
                         0, length, android.text.Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
                 }
             }
-            settingsDialog().setTitle("YouTube caption size")
+            settingsDialog().setTitle(tr("YouTube caption size"))
                 .setSingleChoiceItems(choices.toTypedArray(), captionSize.ordinal) { dialog, which ->
                     prefs.edit().putString(CaptionSize.PREF, CaptionSize.entries[which].name).apply()
                     dialog.dismiss()
                     draw()
-                }.setNegativeButton("Cancel", null).show()
+                }.setNegativeButton(tr("Cancel"), null).show()
         })
-        box.addView(switch("Wide videos at the top in full screen", prefs.getBoolean(VideoFill.TOP, false)) {
+        box.addView(switch(tr("Wide videos at the top in full screen"), prefs.getBoolean(VideoFill.TOP, false)) {
             prefs.edit().putBoolean(VideoFill.TOP, it).commit()
         })
-        box.addView(Ui.foldText(this, "What this does", "With the phone upright (auto-rotate off), a wide video in " +
+        box.addView(Ui.foldText(this, tr("What this does"), tr("With the phone upright (auto-rotate off), a wide video in " +
             "full screen sits at the top of the screen instead of the middle. Zoomed to fill with two fingers, it " +
-            "covers the screen as before. With the phone turned sideways, nothing changes."))
+            "covers the screen as before. With the phone turned sideways, nothing changes.")))
+        box.addView(heading(tr("Protected video and music")))
+        box.addView(text(tr("Streaming services such as Prime Video need your trusted partner’s approval once for each site. " +
+            "The browser asks when a site wants to play. You can also find it in Admin › Site rules."), 14f).apply {
+            setTextColor(Ui.GREY)
+        })
         return box
     }
 
@@ -3362,30 +3709,30 @@ class SettingsActivity : Activity() {
         val prefs = Ui.prefs(this)
         val panel = settingsPanel()
         box.addView(panel)
-        panel.addView(switch("Keep the same passage all day", prefs.getBoolean(DAILY_VERSE, false)) {
+        panel.addView(switch(tr("Keep the same passage all day"), prefs.getBoolean(DAILY_VERSE, false)) {
             prefs.edit().putBoolean(DAILY_VERSE, it).remove("verse-day").remove("verse-today").apply()
         })
-        panel.addView(text("When off, each new tab gets a fresh passage. Pin a passage beside its reading link to keep it until you unpin it.", 14f).apply {
+        panel.addView(text(tr("When off, each new tab gets a fresh passage. Pin a passage beside its reading link to keep it until you unpin it."), 14f).apply {
             setTextColor(Ui.GREY)
         })
-        box.addView(heading("Verse files"))
+        box.addView(heading(tr("Verse files")))
         val own = ownVerses()
         val count = (own ?: builtInVerses()).sumOf { it.verses.size }
-        box.addView(text((if (own != null) "Your verses" else "The built-in verses") + ": $count, in " +
+        box.addView(text((if (own != null) tr("Your verses") else tr("The built-in verses")) + tr(": {0}, in ", count) +
             (own ?: builtInVerses()).joinToString(" and ") { it.translation } + ".", 15f))
-        box.addView(Ui.button(this, "Export the verses (.md)") { pickFile(VERSES_SAVE) },
+        box.addView(Ui.button(this, tr("Export the verses (.md)")) { pickFile(VERSES_SAVE) },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
-        box.addView(Ui.button(this, "Import verses (.md)") { pickFile(VERSES_LOAD) },
+        box.addView(Ui.button(this, tr("Import verses (.md)")) { pickFile(VERSES_LOAD) },
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
-        box.addView(optionNote("In the file, put each translation’s copyright and permissions notice on its own Notice: line, before the first verse."))
-        if (own != null) box.addView(Ui.button(this, "Back to the built-in verses") {
-            setOwnVerses(null); verseNote = "Back to the built-in verses."; draw()
+        box.addView(optionNote(tr("In the file, put each translation’s copyright and permissions notice on its own Notice: line, before the first verse.")))
+        if (own != null) box.addView(Ui.button(this, tr("Back to the built-in verses")) {
+            setOwnVerses(null); verseNote = tr("Back to the built-in verses."); draw()
         }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(10) })
         if (verseNote.isNotEmpty()) box.addView(text(verseNote, 14f).apply { setTextColor(Ui.GREY) })
-        box.addView(Ui.foldText(this, "How to display your own verses", "Export the Markdown file as a template. " +
+        box.addView(Ui.foldText(this, tr("How to display your own verses"), tr("Export the Markdown file as a template. " +
             "Choose the passages you want to display, copy the wording from a published translation, and import your selection. " +
             "In the file, “## CSB” starts a translation, “Notice:” gives its publisher’s attribution, and " +
-            "“### John 3:16” introduces the quoted text. Follow the publisher’s quotation terms and keep its attribution."))
+            "“### John 3:16” introduces the quoted text. Follow the publisher’s quotation terms and keep its attribution.")))
         return box
     }
 
@@ -3394,15 +3741,15 @@ class SettingsActivity : Activity() {
     /** A field for a host plus "and its subdomains". Accepts "x.org", "*.x.org" or a pasted address. */
     private fun adder(hint: String, subdomainsByDefault: Boolean, add: (Entry) -> Unit): View {
         val field = field(hint)
-        val subs = CheckBox(this).apply { text = "and its subdomains"; isChecked = subdomainsByDefault; setTextColor(Ui.INK) }
+        val subs = CheckBox(this).apply { text = tr("and its subdomains"); isChecked = subdomainsByDefault; setTextColor(Ui.INK) }
         val problem = text("", 14f).apply { setTextColor(Ui.RED); visibility = View.GONE }
-        val button = Ui.button(this, "Add") {}
+        val button = Ui.button(this, tr("Add")) {}
         button.setOnClickListener {
             val t = field.text.toString().trim()
             val e = if (t.startsWith("*.")) Entry.parse(t)
             else Allowlist.parseAddress(t)?.host?.let { Entry(it, subs.isChecked) }
             if (e == null) {
-                problem.text = if (t.isEmpty()) "" else "“$t” isn't a site name (like example.org)."
+                problem.text = if (t.isEmpty()) "" else tr("“{0}” isn't a site name (like example.org).", t)
                 problem.visibility = if (t.isEmpty()) View.GONE else View.VISIBLE
             } else add(e)
         }
@@ -3421,7 +3768,7 @@ class SettingsActivity : Activity() {
     private fun pageAdder(add: (Pages.Page) -> Unit): View {
         val field = field("https://example.org/album/name")
         val problem = text("", 14f).apply { setTextColor(Ui.RED); visibility = View.GONE }
-        val button = Ui.button(this, "Add") {}
+        val button = Ui.button(this, tr("Add")) {}
         button.setOnClickListener {
             val t = field.text.toString().trim()
             val p = Pages.Page.parse(t)
@@ -3430,8 +3777,8 @@ class SettingsActivity : Activity() {
                 t.isEmpty() -> problem.visibility = View.GONE
                 p != null -> add(p)
                 Allowlist.parseAddress(t)?.let { Pages.pathOf(it.rest)?.trimEnd('/')?.isEmpty() } == true ->
-                    problem.text = "That's a whole site. Add it under Sites, or paste the address of one page on it."
-                else -> problem.text = "“$t” isn't a page address (like https://example.org/album/name)."
+                    problem.text = tr("That's a whole site. Add it under Sites, or paste the address of one page on it.")
+                else -> problem.text = tr("“{0}” isn't a page address (like https://example.org/album/name).", t)
             }
         }
         return column().apply {
@@ -3455,11 +3802,12 @@ class SettingsActivity : Activity() {
     ) {
         val details = store.requestInfo()
         val groups = listOf(
-            Triple("Whole sites", "SITE", Ui.BLUE) to requests.filterIsInstance<Request.Site>(),
-            Triple("Single pages", "PAGE", Ui.GREEN) to requests.filterIsInstance<Request.Page>(),
-            Triple("Extra parts", "PARTS", Ui.GREY) to requests.filterIsInstance<Request.Extra>(),
+            Triple(tr("Whole sites"), "SITE", Ui.BLUE) to requests.filterIsInstance<Request.Site>(),
+            Triple(tr("Single pages"), "PAGE", Ui.GREEN) to requests.filterIsInstance<Request.Page>(),
+            Triple(tr("Extra parts"), "PARTS", Ui.GREY) to requests.filterIsInstance<Request.Extra>(),
         )
-        val helpers = mutableListOf<Entry>()
+        val rules = store.list() ?: Settings.starter
+        val helpers = linkedSetOf<String>()
         for ((group, rs) in groups) {
             if (rs.isEmpty()) continue
             val (title, tag, color) = group
@@ -3468,13 +3816,13 @@ class SettingsActivity : Activity() {
                 if (Build.VERSION.SDK_INT >= 28) isAccessibilityHeading = true
             })
             for (r in rs) {
-                val more = Request.helpers(r)
+                val more = rules.resourcesFor(r)
                 helpers += more
                 val info = details[r]
                 box.addView(row(r.name + if (more.isEmpty()) "" else " *", r.note, tag = tag, tagColor = color))
                 if (info != null) {
-                    if (info.title.isNotBlank()) box.addView(text("Title · ${info.title}", 15f))
-                    if (info.reason.isNotBlank()) box.addView(text("Reason · ${info.reason}", 15f).apply { setTextColor(Ui.GREY) })
+                    if (info.title.isNotBlank()) box.addView(text(tr("Title · {0}", info.title), 15f))
+                    if (info.reason.isNotBlank()) box.addView(text(tr("Reason · {0}", info.reason), 15f).apply { setTextColor(Ui.GREY) })
                 }
                 issues[r]?.let { issue ->
                     box.addView(text(issue.message(this), 15f).apply { setTextColor(Ui.BLUE) })
@@ -3487,12 +3835,8 @@ class SettingsActivity : Activity() {
                 })
             }
         }
-        val also = helpers.distinct()
-        if (also.isNotEmpty()) box.addView(text("* Also loads what it needs from " + also.joinToString(", ") {
-            Settings.show(it) + " (" + KnownHosts.describe(it.host).label + ")"
-        } + ". Only for pictures, scripts and sound; it never opens as a page.", 13f).apply {
-            setTextColor(Ui.GREY); setPadding(0, dp(8), 0, 0)
-        })
+        if (helpers.isNotEmpty()) box.addView(Ui.foldText(this, tr("* Included site files"),
+            tr("For files only. These permissions never open pages.\n\n") + helpers.joinToString("\n")))
     }
 
     /** A small coloured label, such as SITE or PAGE. */
@@ -3519,41 +3863,80 @@ class SettingsActivity : Activity() {
         for (a in actions) addView(a, LinearLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT).apply { marginStart = dp(6) })
     }
 
-    /** Allow a host for one site's or page's parts only. */
-    private fun suggestFiles(s: Settings, owner: String, files: List<Entry>) {
-        val chosen = BooleanArray(files.size) { true }
-        settingsDialog().setTitle("Files for " + Settings.ownerName(owner))
-            .setMultiChoiceItems(files.map { it.host }.toTypedArray(), chosen) { _, index, checked -> chosen[index] = checked }
-            .setPositiveButton("Review") { _, _ ->
-                val picked = files.filterIndexed { i, _ -> chosen[i] }
-                if (picked.isEmpty()) return@setPositiveButton
-                settingsDialog().setTitle("Allow these hosts for this entry?")
-                    .setMessage("These hosts can receive requests and supply pictures, scripts and data to " +
-                        Settings.ownerName(owner) + ". This won’t open their pages or embedded frames. " +
-                        "You can remove each host separately.\n\n" + picked.joinToString("\n") { it.host })
-                    .setPositiveButton("Allow files") { _, _ ->
-                        if (unlocked && store.list() == s) change(s, picked.fold(s) { rules, entry -> rules.withExtra(owner, entry) })
-                        else toast("The list or PIN session changed. Review the hosts again.")
-                    }.setNegativeButton("Cancel", null).show()
-            }.setNegativeButton("Cancel", null).show()
+    private fun LinearLayout.showResources(r: Request) {
+        val files = (store.list() ?: Settings.starter).resourcesFor(r)
+        if (r.isYouTubeEntry() && store.list()?.youtubeFiles == null)
+            addView(optionNote(tr("For thumbnails and channel pictures, review YouTube permissions in Admin › Site rules.")))
+        if (files.isEmpty()) return
+        addView(Ui.foldText(this@SettingsActivity, tr("Included site files ({0})", files.size),
+            tr("These addresses supply files only. They cannot open as pages.\n\n") + files.joinToString("\n")))
+    }
+
+    /** The same checklist works for Site rules, a new YouTube approval and an open page's report.
+     * No rule changes while selecting. Only the PIN session that opened this dialog may apply it. */
+    private fun reviewFiles(
+        s: Settings, owner: String? = null, observed: List<String> = emptyList(),
+        approval: Request? = null, initialMinutes: Int? = null, queued: Boolean = false,
+    ) {
+        if (!unlocked) return
+        val youtube = owner == null || s.allowedEntries().any { it.listKey == owner && it.isYouTubeEntry() }
+        val body = FileChecklist(this)
+        var minutes = initialMinutes
+        if (approval != null) {
+            body.addView(text(approval.blockScope(), 16f))
+            if (store.tick(waitingClock()) == null) body.addView(durationButton(minutes) { minutes = it })
+            else body.note(tr("The initial wait still applies."))
+        }
+        if (youtube) {
+            body.note(tr("These choices apply to all approved YouTube addresses, including timed access."))
+            body.youtube(s, offerSite = approval == null && owner == null)
+        }
+        if (owner != null) body.extras(FileReview(s, owner, observed))
+        settingsDialog().setTitle(if (youtube) tr("YouTube permissions") else tr("Review site files"))
+            .setView(ScrollView(this).apply { addView(body) })
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(if (approval == null) tr("Apply") else tr("Approve")) { _, _ ->
+                val fresh = store.list() ?: Settings.starter
+                if (!unlocked || fresh != s || queued && approval !in store.requests()) {
+                    toast(tr("The list or PIN session changed. Review the files again."))
+                    draw()
+                    return@setPositiveButton
+                }
+                val duration = minutes
+                val next = when {
+                    approval == null -> fresh
+                    fresh.explicitlyBlocks(approval) -> return@setPositiveButton
+                    duration == null -> fresh.adding(approval)
+                    else -> timedApproval(fresh, approval, duration, authorized = unlocked) ?: return@setPositiveButton
+                }
+                val updated = body.selected(next)
+                if (change(fresh, updated)) {
+                    val requests = store.requests()
+                    val left = requests.filterNot { it == approval ||
+                        it == YouTubeFile.site && !fresh.covers(it) && updated.covers(it) ||
+                        it is Request.Extra && it.owner == owner && updated.covers(it) }
+                    if (left != requests) { store.saveRequests(left); draw() }
+                    toast(if (youtube) tr("YouTube permissions saved.") else tr("Site files saved."))
+                }
+            }.show()
     }
 
     private fun editExtra(s: Settings, owner: String) {
         val field = field("cdn.example.net").apply { setPadding(dp(4), dp(8), dp(4), dp(8)) }
         val problem = text("", 14f).apply { setTextColor(Ui.RED) }
         val dialog = settingsDialog()
-            .setTitle("Also for " + Settings.ownerName(owner))
-            .setMessage(Ui.menuReference(this, "A site this one loads pictures, scripts or sound from. It's allowed for this one only, and " +
-                "never as a page, not even inside this one. Tip: open the page and use ⋮ › Blocked to see what it needs.", 16f))
+            .setTitle(tr("Also for ") + Settings.ownerName(owner))
+            .setMessage(Ui.menuReference(this, tr("A site this one loads pictures, scripts or sound from. It's allowed for this one only, and " +
+                "never as a page, not even inside this one. Tip: open the page and use ⋮ › Blocked to see what it needs."), 16f))
             .setView(column().apply { setPadding(dp(22), 0, dp(22), 0); addView(field); addView(problem) })
-            .setPositiveButton("Add", null)
-            .setNegativeButton("Cancel", null)
+            .setPositiveButton(tr("Add"), null)
+            .setNegativeButton(tr("Cancel"), null)
             .create()
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
                 val t = field.text.toString().trim()
                 val e = if (t.startsWith("*.")) Entry.parse(t) else Allowlist.parseAddress(t)?.host?.let { Entry(it) }
-                if (e == null) problem.text = "“$t” isn't a site name (like cdn.example.net)."
+                if (e == null) problem.text = tr("“{0}” isn't a site name (like cdn.example.net).", t)
                 else { dialog.dismiss(); change(s, s.withExtra(owner, e)) }
             }
         }
@@ -3562,16 +3945,16 @@ class SettingsActivity : Activity() {
 
     /** The hosts allowed for one site or page, each removable. */
     private fun extraRows(box: LinearLayout, s: Settings, owner: String) {
-        for (e in s.extras[owner].orEmpty()) box.addView(row("   + " + Settings.show(e), "   for its pictures, scripts and sound only",
+        for (e in s.extras[owner].orEmpty()) box.addView(row("   + " + Settings.show(e), tr("   for its pictures, scripts and sound only"),
             removeButton(e.host) { change(s, s.withoutExtra(owner, e)) }).apply { setPadding(dp(12), 0, 0, 0) })
     }
 
     /** "only /album/x", plus the media host it brings along, if any. */
-    private fun pageNote(p: Pages.Page) = "only " + p.shown +
-        Pages.companionsOf(p.host).joinToString("") { " · with its media from " + it.host }
+    private fun pageNote(p: Pages.Page) = tr("only {0}", p.shown) +
+        Pages.companionsOf(p.host).joinToString("") { tr(" · with its media from ") + it.host }
 
     private fun removeButton(name: String, onClick: () -> Unit) =
-        Ui.button(this, "Remove", onClick = onClick).apply { contentDescription = "Remove $name" }
+        Ui.button(this, tr("Remove"), onClick = onClick).apply { contentDescription = tr("Remove {0}", name) }
 
     private fun switch(label: String, on: Boolean, changed: (Boolean) -> Unit) = Switch(this).apply {
         text = label
@@ -3643,12 +4026,12 @@ class SettingsActivity : Activity() {
     private fun dp(v: Int) = (v * resources.displayMetrics.density).toInt()
 
     companion object {
-        private const val DOWNLOADS_SWITCH = "Allow web downloads"
-        private const val DOWNLOADS_NOTE = "Files come only from sites and pages on the Allowlist. Each asks first, " +
+        private val DOWNLOADS_SWITCH get() = tr("Allow web downloads")
+        private val DOWNLOADS_NOTE get() = tr("Files come only from sites and pages on the Allowlist. Each asks first, " +
             "then stays in Downloads until you save a copy. Up to 25 MB per file. Anyone can turn downloads off; " +
-            "turning them back on needs the PIN."
-        private const val PIN_SETUP_NOTE =
-            "Ask your trusted partner to choose and keep the PIN. Anyone who knows it can change the list."
+            "turning them back on needs the PIN.")
+        private val PIN_SETUP_NOTE get() =
+            tr("Ask your trusted partner to choose and keep the PIN. Anyone who knows it can change the list.")
         private const val SAVE = 1
         private const val LOAD = 2
         private const val MAX_FILE = 200_000
@@ -3661,6 +4044,9 @@ class SettingsActivity : Activity() {
         private const val ZONE_PERMISSION = 7
         internal const val ENTRY_SCREEN = "entry-screen"
         internal const val ALLOW_ENTRY = "allow-entry"
+        internal const val ALLOW_PROTECTED_VIDEO = "allow-protected-video"
+        internal const val FILE_OWNER = "file-owner"
+        internal const val FILE_HOSTS = "file-hosts"
         internal const val PAGE_TO_BLOCK = "page-to-block"
         internal const val HOST_TO_BLOCK = "host-to-block"
         internal const val OPEN_HISTORY_PAGE = Activity.RESULT_FIRST_USER + 3
@@ -3669,9 +4055,9 @@ class SettingsActivity : Activity() {
     private fun duration(ms: Long): String {
         val s = (ms + 999) / 1000
         return when {
-            s < 60 -> "$s seconds"
-            s < 3600 -> "${(s + 59) / 60} minutes"
-            else -> "an hour"
+            s < 60 -> tr("{0} seconds", s)
+            s < 3600 -> tr("{0} minutes", (s + 59) / 60)
+            else -> tr("an hour")
         }
     }
 }

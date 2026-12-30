@@ -13,7 +13,7 @@ import javax.crypto.spec.SecretKeySpec
 
 /** Interoperable RFC 6238 time codes. The partner's authenticator never receives the Admin PIN.
  * A standard TOTP code proves possession only. The app separately binds each interval to one
- * pending host or zone choice and consumes it before saving the change. */
+ * pending host, timer change or zone choice and consumes it before saving the change. */
 internal object Totp {
     const val MAC = "HmacSHA1"
     fun step(now: Long) = now / 30_000L
@@ -87,10 +87,10 @@ internal class ApprovalCodes(context: Context) {
     }
 
     fun approve(request: Request.Site, typed: String, store: Store, now: Waiting.Clock): String? = synchronized(lock) {
-        val list = store.list() ?: return@synchronized "There’s no active list."
+        val list = store.list() ?: return@synchronized tr("There’s no active list.")
         val pending = store.requests()
-        val exact = Totp.exact(request, pending, list) ?: return@synchronized "This request is no longer eligible."
-        if (!enabled || store.pin() == null) return@synchronized "Authenticator approval is unavailable."
+        val exact = Totp.exact(request, pending, list) ?: return@synchronized tr("This request is no longer eligible.")
+        if (!enabled || store.pin() == null) return@synchronized tr("Authenticator approval is unavailable.")
         consume(exact.name, typed, now)?.let { return@synchronized it }
         val updated = list.adding(exact).recordingAdditions(list)
         check(updated.problem() == null)
@@ -99,10 +99,27 @@ internal class ApprovalCodes(context: Context) {
         null
     }
 
+    fun approveTimer(change: TimerApproval, typed: String, store: Store, now: Waiting.Clock): String? = synchronized(lock) {
+        if (!enabled || store.pin() == null) return@synchronized tr("Authenticator approval is unavailable.")
+        val waiting = store.tick(now) != null
+        val list = store.list() ?: Settings.starter
+        val at = ScheduleTime.read() ?: return@synchronized ScheduleTime.UNAVAILABLE
+        val next = change.applyTo(list, at, waiting)
+            ?: return@synchronized tr("The rule changed or the timer is no longer available.")
+        next.problem()?.let { return@synchronized it }
+        consume(change.reservation(), typed, now)?.let { return@synchronized it }
+        store.saveList(next, now, authenticator = true)
+        if (change is TimerApproval.Allow) {
+            val requests = store.requests()
+            if (change.target in requests) store.saveRequests(requests - change.target)
+        }
+        null
+    }
+
     // Zone approvals share site approvals' single-use intervals, reservations and retry counter.
     // The prefix cannot be an approved host. The Admin PIN session is also required by the caller.
     fun confirmZone(zone: String, travel: Boolean, typed: String, now: Waiting.Clock): String? = synchronized(lock) {
-        if (!enabled) return@synchronized "Authenticator approval is unavailable."
+        if (!enabled) return@synchronized tr("Authenticator approval is unavailable.")
         consume("zone:$travel:$zone", typed, now)
     }
 
@@ -115,15 +132,15 @@ internal class ApprovalCodes(context: Context) {
                 check(state.edit().putInt("boot", now.boot).putLong("time", now.sinceBoot).commit())
             }
             val left = wait - (now.sinceBoot - state.getLong("time", 0L))
-            if (left > 0) return "Try again in ${(left + 999) / 1000} seconds."
+            if (left > 0) return tr("Try again in {0} seconds.", (left + 999) / 1000)
         }
-        if (!reserve(target)) return "Wait for the next code, then try again."
+        if (!reserve(target)) return tr("Wait for the next code, then try again.")
         val step = state.getLong("reserved", -1L)
         val key = keys.getKey(ALIAS, null) as SecretKey
         if (!Totp.valid(key, typed, step)) {
             check(state.edit().putInt("failures", minOf(100, failures + 1)).putInt("boot", now.boot)
                 .putLong("time", now.sinceBoot).commit())
-            return "Incorrect or expired code."
+            return tr("Incorrect or expired code.")
         }
         check(state.edit().putLong("used", step).remove("host").remove("failures").commit())
         return null

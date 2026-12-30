@@ -6,10 +6,10 @@ import java.util.Base64
 
 /** Local Gecko error documents. Keep addresses and site-supplied text out of these documents. */
 internal object LoadErrorPage {
-    private val connection by lazy { page("Couldn’t reach this site",
-        "Check your connection, then try again.", retry = true) }
-    private val secure by lazy { page("Secure connection unavailable",
-        "Check the address. If it’s correct, contact the site owner.", retry = false) }
+    private val connection get() = page(tr("Couldn’t reach this site"),
+        tr("Check your connection, then try again."), retry = true)
+    private val secure get() = page(tr("Secure connection unavailable"),
+        tr("Check the address. If it’s correct, contact the site owner."), retry = false)
 
     fun forCode(code: Int): String? = when (code) {
         WebRequestError.ERROR_OFFLINE, WebRequestError.ERROR_UNKNOWN_HOST,
@@ -27,9 +27,9 @@ internal object LoadErrorPage {
             val digest = MessageDigest.getInstance("SHA-256").digest(retryScript.toByteArray(Charsets.UTF_8))
             "'sha256-${Base64.getEncoder().encodeToString(digest)}'"
         } else "'none'"
-        val action = if (retry) """<button type="button">Try again</button><script>$retryScript</script>""" else ""
+        val action = if (retry) """<button type="button">${tr("Try again")}</button><script>$retryScript</script>""" else ""
         val html = """
-            <!doctype html><html lang="en"><meta charset="utf-8">
+            <!doctype html><html lang="${Languages.tag}" dir="auto"><meta charset="utf-8">
             <meta name="viewport" content="width=device-width, initial-scale=1">
             <meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'unsafe-inline'; script-src $scripts; base-uri 'none'; form-action 'none'">
             <title>$title</title><style>

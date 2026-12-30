@@ -4,8 +4,10 @@ import android.content.SharedPreferences
 import org.json.JSONObject
 import org.mozilla.geckoview.WebExtension
 
-internal enum class CaptionSize(val label: String, val pixels: Int) {
+internal enum class CaptionSize(private val originalLabel: String, val pixels: Int) {
     SMALL("Small", 14), MEDIUM("Medium", 18), LARGE("Large", 24), EXTRA_LARGE("Extra large", 34);
+
+    val label get() = tr(originalLabel)
 
     companion object {
         const val PREF = "youtube-caption-size"

@@ -63,10 +63,12 @@ data class Usage(val stats: Map<String, Stat> = emptyMap()) {
  * The new-tab page's order for bookmarks and the sites chosen (Reorder; not behind the PIN).
  * Plain Kotlin, unit-tested.
  */
-enum class StartOrder(val pref: String, val label: String) {
+enum class StartOrder(val pref: String, private val originalLabel: String) {
     MOST_USED("used", "Most used first"),
     A_TO_Z("az", "A to Z"),
     NEWEST("new", "Newest first");
+
+    val label get() = tr(originalLabel)
 
     /**
      * [items], listed oldest first, in this order. [key]: each one's [Usage] key; [name]: what

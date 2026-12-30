@@ -40,8 +40,8 @@ android {
     defaultConfig {
         minSdk = 26          // Android 8.0
         targetSdk = 37
-        versionCode = 90
-        versionName = "0.9.65"
+        versionCode = 93
+        versionName = "0.9.68"
         buildConfigField("String", "SAFE_BROWSING_KEY", "\"$safeBrowsingKey\"")
     }
 

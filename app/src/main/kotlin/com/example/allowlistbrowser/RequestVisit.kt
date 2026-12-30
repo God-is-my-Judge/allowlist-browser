@@ -28,7 +28,7 @@ import kotlin.concurrent.thread
 internal data class VisitProblem(val reason: String, val until: Instant? = null) {
     fun message(activity: Activity): String = if (until == null) reason else {
         val end = Ui.openingTime(activity, until.atZone(ScheduleTime.zone).toLocalDateTime())
-        "$reason until $end. To end it early, tap Resume in Settings › Block list."
+        tr("{0} until {1}. To end it early, tap Resume in Settings › Block list.", reason, end)
     }
 }
 
@@ -40,16 +40,16 @@ internal fun Request.visitProblem(
     val a = Allowlist.parseAddress(url, false)
     if (a == null || a.scheme != "https" || a.port != null || '.' !in a.host ||
         a.host.endsWith(".local") || a.host.endsWith(".localhost"))
-        return VisitProblem("Only public HTTPS addresses can be previewed.")
+        return VisitProblem(tr("Only public HTTPS addresses can be previewed."))
     val inScope = when (this) {
         is Request.Site -> Allowlist(listOf(entry)).allows(a)
         is Request.Page -> Pages(listOf(page)).allows(a)
         is Request.Extra -> false
     }
-    if (!inScope) return VisitProblem("The destination on ${a.host} is outside this request. It wasn’t opened.")
-    if (rules.youtubeFocus && a.isYouTubeShort()) return VisitProblem("YouTube Shorts are hidden in Admin › Site rules.")
+    if (!inScope) return VisitProblem(tr("The destination on {0} is outside this request. It wasn’t opened.", a.host))
+    if (rules.youtubeFocus && a.isYouTubeShort()) return VisitProblem(tr("YouTube Shorts are hidden in Admin › Site rules."))
     if (Allowlist(rules.blockedSites).allows(a) || Pages(rules.blockedPages).restricts(a))
-        return VisitProblem("This address on ${a.host} is on the Block list. Previews also respect scheduled blocks.")
+        return VisitProblem(tr("This address on {0} is on the Block list. Previews also respect scheduled blocks.", a.host))
     if (now == null && rules.hasSchedules()) return VisitProblem(ScheduleTime.UNAVAILABLE)
     val until = rules.temporaryBlocks().filter { (target, end) ->
         end > (now?.toInstant() ?: Instant.MIN) && when (target) {
@@ -58,10 +58,10 @@ internal fun Request.visitProblem(
             is Request.Extra -> false
         }
     }.values.maxOrNull()
-    if (until != null) return VisitProblem("This address on ${a.host} is paused", until)
+    if (until != null) return VisitProblem(tr("This address on {0} is paused", a.host), until)
     val group = rules.timedAllows().firstOrNull { now != null && it.group.pausedAt(now) && it.matches(a) }?.group
-    if (group != null) return group.pause?.until?.let { VisitProblem("${group.name} is paused", it) }
-        ?: VisitProblem("${group.name} is paused. Tap Resume in Settings › Block list to end it.")
+    if (group != null) return group.pause?.until?.let { VisitProblem(tr("{0} is paused", group.name), it) }
+        ?: VisitProblem(tr("{0} is paused. Tap Resume in Settings › Block list to end it.", group.name))
     return null
 }
 
@@ -107,8 +107,8 @@ internal class RequestVisit(
             orientation = LinearLayout.VERTICAL
             setBackgroundColor(Ui.PAPER)
             setPadding(edge, edge, edge, edge)
-            addView(Ui.button(activity, "Back to requests") { dismiss() })
-            addView(label("Read-only visit · Phone DNS · Scripts and sign-in disabled", 13f))
+            addView(Ui.button(activity, tr("Back to requests")) { dismiss() })
+            addView(label(tr("Read-only visit · Phone DNS · Scripts and sign-in disabled"), 13f))
             addView(scroll, LinearLayout.LayoutParams(MATCH_PARENT, 0, 1f))
         })
         show()
@@ -120,19 +120,19 @@ internal class RequestVisit(
         if (!authorized() || closed) return
         scroll.scrollTo(0, 0)
         address.text = url
-        page.setText(R.string.visit_loading)
-        thread(name = "Request preview") {
+        page.text = page.context.uiString(R.string.visit_loading)
+        thread(name = tr("Request preview")) {
             val loaded = runCatching { fetch(url) }
             activity.runOnUiThread {
                 if (closed || !isShowing || !authorized()) return@runOnUiThread
                 val result = loaded.getOrElse { error ->
                     page.text = when (error) {
                         is Unavailable -> error.issue.message(activity)
-                        is SocketTimeoutException -> "The site took too long to respond. Try again later."
-                        is UnknownHostException -> "The phone couldn’t find this site. Check the address and network connection."
-                        is SSLException -> "A secure connection to this site couldn’t be verified."
-                        is java.io.IOException -> "Couldn’t reach this site. Check the connection and try again."
-                        else -> activity.getString(R.string.visit_unavailable)
+                        is SocketTimeoutException -> tr("The site took too long to respond. Try again later.")
+                        is UnknownHostException -> tr("The phone couldn’t find this site. Check the address and network connection.")
+                        is SSLException -> tr("A secure connection to this site couldn’t be verified.")
+                        is java.io.IOException -> tr("Couldn’t reach this site. Check the connection and try again.")
+                        else -> activity.uiString(R.string.visit_unavailable)
                     }
                     return@runOnUiThread
                 }
@@ -158,7 +158,7 @@ internal class RequestVisit(
         val prefix = if (title.isBlank()) "" else title + "\n\n"
         val content = body.toString().take(60000)
         if (content.all { it.isWhitespace() || it == '\uFFFC' }) {
-            return prefix + "This page has no readable text without scripts. Videos and sign-in are unavailable in a preview."
+            return prefix + tr("This page has no readable text without scripts. Videos and sign-in are unavailable in a preview.")
         }
         val result = SpannableString(prefix + content)
         if (prefix.isNotEmpty()) result.setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD),
@@ -178,7 +178,7 @@ internal class RequestVisit(
     }
 
     private fun problem(url: String): VisitProblem? {
-        if (closed || request !in store.requests()) return VisitProblem("This request is no longer waiting.")
+        if (closed || request !in store.requests()) return VisitProblem(tr("This request is no longer waiting."))
         val saved = store.settings()
         val pending = store.pending()
         return request.visitProblem(url, pending ?: saved ?: Settings.starter)
@@ -204,15 +204,15 @@ internal class RequestVisit(
                 if (closed) throw java.io.InterruptedIOException()
                 when (val code = http.responseCode) {
                     in 300..399 -> {
-                        url = URL(source, http.getHeaderField("Location") ?: unavailable("The redirect has no destination.")).toExternalForm()
+                        url = URL(source, http.getHeaderField("Location") ?: unavailable(tr("The redirect has no destination."))).toExternalForm()
                         return@repeat
                     }
                     in 200..299 -> Unit
-                    401, 403 -> unavailable("The site refused the read-only preview (HTTP $code). Sign-in and scripts are disabled.")
-                    else -> unavailable("The site returned HTTP $code. Check the address or try again later.")
+                    401, 403 -> unavailable(tr("The site refused the read-only preview (HTTP {0}). Sign-in and scripts are disabled.", code))
+                    else -> unavailable(tr("The site returned HTTP {0}. Check the address or try again later.", code))
                 }
                 val type = http.contentType.orEmpty().substringBefore(';').trim().lowercase()
-                if (type != "text/html" && type != "text/plain") unavailable("Only web pages and plain text can be previewed.")
+                if (type != "text/html" && type != "text/plain") unavailable(tr("Only web pages and plain text can be previewed."))
                 val bytes = ByteArrayOutputStream()
                 http.inputStream.use { stream ->
                     val buffer = ByteArray(8192)
@@ -236,7 +236,7 @@ internal class RequestVisit(
                 connection = null
             }
         }
-        unavailable("The site redirected too many times.")
+        unavailable(tr("The site redirected too many times."))
     }
 
     override fun dismiss() {

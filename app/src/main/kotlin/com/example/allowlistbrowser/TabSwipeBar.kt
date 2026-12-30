@@ -179,10 +179,10 @@ private class SwipeCue(private val field: EditText) {
             target = next
             available = next in 0 until count
             label = when {
-                count == 1 -> "Only tab"
-                next < 0 -> "First tab"
-                next >= count -> "Last tab"
-                else -> "Tab ${next + 1} of $count"
+                count == 1 -> tr("Only tab")
+                next < 0 -> tr("First tab")
+                next >= count -> tr("Last tab")
+                else -> tr("Tab {0} of {1}", next + 1, count)
             }
         }
         progress = value

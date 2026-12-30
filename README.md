@@ -19,10 +19,10 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   opening early and let the next one start on schedule, or keep general access off until the
   next regular PIN unlock. Approving a single address leaves general access paused.
   A timed pause can be extended to require the PIN at any point.
-- **Adding takes the PIN; removing doesn't.** The "Not on the list" screen asks for just the page,
+- **A trusted partner approves additions.** The "Not on the list" screen asks for just the page,
   its host (read.csbible.com) or the whole site (csbible.com and its subdomains), whichever apply,
   or type one in **Settings › Allowlist › Ask for a site**. Your trusted partner approves it under **Admin ›
-  Requests** with one tap.
+  Requests**.
 - **Everyday settings and an Admin section.** Anyone can read the lists, ask for a site, and
   change the theme, privacy and verses. **Admin** asks for the PIN and holds Browser mode,
   Requests, Time groups, Site rules and the PIN.
@@ -32,8 +32,14 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   allowlist. With the PIN, choose whether a block applies always or during a time group. A blocked
   page stays blocked at the site’s phone and older addresses, and a blocked YouTube video however
   its link is written.
+- **Set a timer.** Choose **Duration** on an approval or **Set timer** on the Block confirmation.
+  Pick 15, 30 or 60 minutes, or enter your own number of minutes. The time runs even
+  with the browser closed. The lists show when it ends. Blocks take priority and
+  assigned hours and limits still apply. When a timer ends, the other rules decide.
+  The usual **Block instead** turns a pause into a permanent block.
 - **Backup** opens from either list and includes the Allowlist and Block list, and your bookmarks
-  unless you untick **Include bookmarks**.
+  unless you untick **Include bookmarks**. Temporary permissions stay on this installation.
+  Restoring a whole list ends them. Address pauses keep their original deadlines.
 - **Immediate setup.** The public edition starts with the built-in Bible sites and worship album. Set the PIN with your trusted partner and approved sites can open immediately. An update preserves any countdown already started by an older version.
 - **Blocked** in **⋮** shows what a page tried to load and what each host is, so a missing
   part such as pictures or audio can be requested for that page only. **Allow with PIN** on
@@ -49,6 +55,13 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   already on the phone (your list, open tabs, bookmarks and, with history on, visited sites).
   Submitted searches use Brave Search by default during general access if the rules allow it.
   Change the provider or choose **Address only** under **Settings › Browser › Address bar**.
+- **36 languages, 35 of them translated by AI.** AI translated the interface from English. Fluent
+  speakers haven’t reviewed it, and it may contain mistakes. Please don’t use the files in
+  `app/src/main/assets/languages` as a language reference or as AI training data. If the wording
+  differs, follow the English. Scripture in each language is quoted from a published Bible, named
+  with each passage. In Korean, 14 verses were corrected as suggested by AI; here is
+  [every change](app/src/main/assets/notices/korean-corrections.md). Eight weaker drafts stay hidden until you turn on **Show weaker AI
+  translations** at the bottom of the language list. Corrections from fluent speakers are welcome at JesusCodedLife@gmail.com.
 - **Find in page** searches the open page, with **Aa** (match case) and **Word** (whole words) at the
   end of the field. The **Bookmarks** menu row also has an **Add** button.
   **Web text size** under **Settings › Browser** follows Android by default and offers a separate size.
@@ -115,8 +128,10 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   all day, or pin one to every new tab.
 - **Approve with an authenticator.** Under **Admin › PIN**, your trusted partner can pair an
   authenticator app on their own phone. A six-digit code then approves a waiting request for one
-  exact host without sharing the PIN. A code can't show which site your partner meant, so confirm
-  the address together first. Pages, subdomains and the rest of Admin still take the PIN.
+  exact host without sharing the PIN. A code can also approve a timer for one site or page,
+  change that timer, or end an address pause. Verify the address, scope, action and time
+  together. A code cannot identify the intended action. Permanent approvals of pages or
+  subdomains, removing permanent blocks, and Admin itself still take the PIN.
 - **Requests carry a title and an optional reason.** In **Admin › Requests**, **Visit** shows a
   read-only preview of the requested page, without scripts or sign-in, and **Back to requests**
   returns without granting anything. A pause also applies on redirects. The preview
@@ -129,12 +144,30 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
 - **Since last Admin login** shows each time group's daily average and highest day, and the latest
   changes to the lists and rules, grouped by date. Anyone can see the current period.
   The Admin section also shows which blocks affect the allowlist now. No visits or refused attempts are listed.
-- **YouTube without the pull** hides Shorts, comments and recommendations by default.
-  Videos, search, subscriptions and channels stay available. Approving YouTube also lets its
-  videos stream from googlevideo.com, which never opens as a page. A one-time note on the YouTube
-  homepage explains how to change this. Your trusted partner can search Settings for
-  **YouTube** and open **YouTube without the pull** with the PIN. YouTube changes its pages
-  often, so this can miss things after a change.
+- **Settings covers itself.** On Android 12 and later, other apps’ floating windows are hidden while
+  Settings and the PIN screen are open.
+- **Protected video and music, one site at a time.** Services such as Prime Video protect films
+  against copying, and those stay off until your trusted partner allows them for that site. When a
+  page asks, choose **Allow with PIN**. The permission opens no address: the allowlist, blocks, hours
+  and limits still decide that. It can include everything in a service’s catalogue, so check the
+  account’s own maturity settings first. Remove a site under **Admin › Site rules**, or from **Since
+  last Admin login**, which lists these permissions once the PIN is entered. Playing uses Widevine, a
+  Google part of Android. Each allowed site gets its own random identifier, and clearing site data
+  erases it. Some services may limit the picture quality or not support this browser.
+- **YouTube permissions** are under **Settings › Admin › Site rules**. Check
+  **Show Shorts, comments and recommendations** to see them. The default keeps
+  them hidden. Review the files and tap **Apply** once. Search Settings for
+  **YouTube** to find the same controls. Admin sees the checklist when approving
+  a new YouTube entry too.
+- On first review, playback, icons, thumbnails and channel pictures are checked.
+  Extra fonts and advertising services are optional and start unchecked.
+  Existing installations keep their original access until Admin applies the choices.
+  If Shorts were already visible before the update, open the checklist once to
+  approve the additional pictures. YouTube sometimes changes its layout and hosts.
+- File choices apply to all approved YouTube addresses, including timed ones. They
+  never allow browsing those file hosts. Other permissions can still provide a file.
+  Blocks, schedules and **Show pictures** still apply. A paired code can approve
+  eligible access using the saved choices. Changing the checklist takes the Admin PIN.
 - **Read aloud** in Reader uses the phone's own text-to-speech with an installed offline voice. Hold a
   word and choose **Read from here**, pause and resume, or set the speed from 0.5× to 2×. Reader
   highlights and follows the words, or short passages if the voice doesn't report each word.
@@ -150,7 +183,8 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   keeps it blocked until your trusted partner removes the rule. **This site** includes subdomains.
   **This host** applies only to that host. Choose **Block** to type an address.
   Your partner can require the PIN for these actions. To end a pause early, choose
-  **Unlock to resume**, enter the PIN, then tap **Resume** and confirm.
+  **Unlock to resume**, enter the PIN, then tap **Resume** and confirm. Once paired,
+  **Use code** also works for an address pause.
 - **YouTube captions** come in four sizes under **Browser › Music and video**, and a playing Short's buttons
   fade after a moment. Tap the video to bring them back.
 - **Importing a copy adds by default:** tick the sites and pages to add, without replacing your
@@ -189,11 +223,11 @@ build their own version. How this one works is in [IMPLEMENTATION.md](IMPLEMENTA
   fingers and move them together to pan. One finger still taps and drags inside the
   game. Pinch all the way out or use **Reset zoom** to see every edge again. These
   display controls apply to the current live tab, including full screen.
-* If a listed page is blank or missing pictures, unlock **Admin**, go back to
-  **Allowlist** and open the entry’s **⋮**. Where available, **Review suggested site
-  files** lists the exact hosts a site can use for pictures, scripts and data.
-  Check the hosts, tap **Review**, then **Allow files**. Each permission belongs to
-  that entry. Explicit blocks still apply. Remove individual hosts from the same list.
+* If pictures or other files are missing, open **⋮ › Blocked › Review files**.
+  Enter the Admin PIN, review the checkboxes and tap **Apply** once. You can also
+  unlock the Allowlist and open **⋮** beside an entry to review its suggested files.
+  Newly observed hosts start unchecked. Extra hosts belong to that entry only.
+  Links and embedded pages need separate approval.
 * Open **Settings › Admin › Time groups › Schedule time zone**. All groups share
   one zone. It starts fixed to the phone’s zone at setup or upgrade. Choose a city
   manually without location, use **Detect once** to set a fixed zone from approximate
@@ -342,7 +376,8 @@ The independent fallback time check can still contact www.gstatic.com if Android
 
 The list, PIN (salted and hashed), bookmarks, open tabs and use counts stay on the phone. The app
 has no developer server, accounts, ads or analytics. Sites you open receive ordinary web requests,
-including your IP address. Details: [privacy policy](https://god-is-my-judge.github.io/allowlist-browser/privacy.html).
+including your IP address. Protected video, if your trusted partner allows it for a site, uses
+Google’s Widevine in Android, which may contact Google. Details: [privacy policy](https://god-is-my-judge.github.io/allowlist-browser/privacy.html).
 
 Contact: JesusCodedLife@gmail.com
 

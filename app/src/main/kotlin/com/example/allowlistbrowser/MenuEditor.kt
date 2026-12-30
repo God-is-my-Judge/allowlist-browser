@@ -78,18 +78,18 @@ internal fun editMenu(activity: Activity, initial: MenuLayout, unavailable: Set<
 
     // A missing shortcut is explained right where the user chooses its placement.
     fun hint(tool: MenuTool): String? {
-        if (tool == MenuTool.BOOKMARKS) return "Includes Add"
-        if (tool == MenuTool.FIND && unavailable?.contains(tool) != true) return "Includes Across tabs"
-        if (tool == MenuTool.GROUPS) return "Hold the tab count"
-        if (tool == MenuTool.TRANSLATE) return "Tap to check languages"
+        if (tool == MenuTool.BOOKMARKS) return tr("Includes Add")
+        if (tool == MenuTool.FIND && unavailable?.contains(tool) != true) return tr("Includes Across tabs")
+        if (tool == MenuTool.GROUPS) return tr("Hold the tab count")
+        if (tool == MenuTool.TRANSLATE) return tr("Tap to check languages")
         if (unavailable != null && tool !in unavailable) return null
         return when (tool) {
-            MenuTool.BLOCKED -> "When a request is blocked"
-            MenuTool.PRINT, MenuTool.SAVE -> "Listed page and web downloads"
-            MenuTool.RECENT -> "After a tab closes"
-            MenuTool.TEMPORARY -> "Enable temporary tabs"
-            MenuTool.SHRED, MenuTool.SHORTCUT -> "Regular pages only"
-            MenuTool.FIND -> "Open a page"
+            MenuTool.BLOCKED -> tr("When a request is blocked")
+            MenuTool.PRINT, MenuTool.SAVE -> tr("Listed page and web downloads")
+            MenuTool.RECENT -> tr("After a tab closes")
+            MenuTool.TEMPORARY -> tr("Enable temporary tabs")
+            MenuTool.SHRED, MenuTool.SHORTCUT -> tr("Regular pages only")
+            MenuTool.FIND -> tr("Open a page")
             else -> null
         }
     }
@@ -125,7 +125,7 @@ internal fun editMenu(activity: Activity, initial: MenuLayout, unavailable: Set<
     fun draw() {
         drag.cancel()
         body.removeAllViews()
-        body.addView(note("Main is visible right away. Tap the chevron for More. Off hides the shortcut. Page tools need an open page.").apply {
+        body.addView(note(tr("Main is visible right away. Tap the chevron for More. Off hides the shortcut. Page tools need an open page.")).apply {
             setPadding(dp(16), dp(2), dp(8), dp(10))
         })
         MenuTool.rows.forEach { body.addView(row(it), LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT)) }
@@ -148,14 +148,14 @@ internal fun editMenu(activity: Activity, initial: MenuLayout, unavailable: Set<
                     }
                 }
             }
-            val grip = Ui.iconButton(activity, R.drawable.ic_drag_handle, "Move ${tool.description}") {
+            val grip = Ui.iconButton(activity, R.drawable.ic_drag_handle, tr("Move {0}", tool.description)) {
                 val targets = buildList {
-                    if (index > 0) add("Move up" to index - 1)
-                    if (index < layout.order.lastIndex) add("Move down" to index + 1)
+                    if (index > 0) add(tr("Move up") to index - 1)
+                    if (index < layout.order.lastIndex) add(tr("Move down") to index + 1)
                 }
                 AlertDialog.Builder(activity).setTitle(tool.description)
                     .setItems(targets.map { it.first }.toTypedArray()) { _, which -> move(targets[which].second, true) }
-                    .setNegativeButton("Cancel", null).show()
+                    .setNegativeButton(tr("Cancel"), null).show()
             }.apply {
                 tag = tool
                 background = Ui.rowPress(activity)
@@ -165,16 +165,16 @@ internal fun editMenu(activity: Activity, initial: MenuLayout, unavailable: Set<
             icons.addView(line, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             drag.bind(grip, line) { to -> move(to, false) }
         }
-        body.addView(note("Drag a handle to reorder icons or tap it to move by one. Settings stays on Main.").apply {
+        body.addView(note(tr("Drag a handle to reorder icons or tap it to move by one. Settings stays on Main.")).apply {
             setPadding(dp(16), dp(12), dp(6), dp(6))
         })
     }
     draw()
-    val dialog = AlertDialog.Builder(activity).setTitle("Edit menu").setView(scroll)
-        .setPositiveButton("Done") { _, _ ->
+    val dialog = AlertDialog.Builder(activity).setTitle(tr("Edit menu")).setView(scroll)
+        .setPositiveButton(tr("Done")) { _, _ ->
             Ui.prefs(activity).edit().putString(MenuLayout.KEY, layout.encode()).apply()
             saved()
-        }.setNegativeButton("Cancel", null).setNeutralButton("Reset", null).show()
+        }.setNegativeButton(tr("Cancel"), null).setNeutralButton(tr("Reset"), null).show()
     dialog.setOnDismissListener { drag.cancel() }
     dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
         layout = MenuLayout.default

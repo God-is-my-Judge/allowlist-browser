@@ -25,8 +25,8 @@ internal class PageConnection {
         /** Explain the committed page only while the field still contains its full address. */
         fun explanation(insecureAddress: String?, field: CharSequence): String? = when {
             insecureAddress == null || !insecureAddress.contentEquals(field) -> null
-            insecureAddress.startsWith("http://", ignoreCase = true) -> "This page doesn’t use HTTPS."
-            else -> "This connection isn’t secure."
+            insecureAddress.startsWith("http://", ignoreCase = true) -> tr("This page doesn’t use HTTPS.")
+            else -> tr("This connection isn’t secure.")
         }
     }
 }

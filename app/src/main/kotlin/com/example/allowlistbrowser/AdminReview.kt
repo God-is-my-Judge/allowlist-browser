@@ -17,12 +17,12 @@ class AdminReview(private val folder: File) {
     ) {
         val days get() = (ChronoUnit.DAYS.between(start, end) + 1).coerceAtLeast(1)
         fun summary() = buildString {
-            append("$start – $end · ").append(if (days == 1L) "1 day" else "$days days")
-            append("\n\nDaily average · Highest day")
+            append("$start – $end · ").append(if (days == 1L) tr("1 day") else tr("{0} days", days))
+            append(tr("\n\nDaily average · Highest day"))
             for (g in groups) append("\n${g.name}\n${g.average} · ${g.highest}")
-            if (groups.isEmpty()) append("\nNo time groups.")
-            append("\n\nChanges")
-            if (changes.isEmpty()) append("\nNone.")
+            if (groups.isEmpty()) append(tr("\nNo time groups."))
+            append(tr("\n\nChanges"))
+            if (changes.isEmpty()) append(tr("\nNone."))
             for (change in changes) append("\n").append(change)
         }
     }
@@ -121,9 +121,9 @@ class AdminReview(private val folder: File) {
         private fun duration(ms: Long): String {
             val m = ms / 60000
             return when {
-                ms in 1..59999 -> "<1 min"
-                m < 60 -> "$m min"
-                else -> "${m / 60} h ${m % 60} min"
+                ms in 1..59999 -> tr("<1 min")
+                m < 60 -> tr("{0} min", m)
+                else -> tr("{0} h {1} min", m / 60, m % 60)
             }
         }
         /** Count rules once even when a broad block overlaps several allowed entries. */
@@ -136,60 +136,80 @@ class AdminReview(private val folder: File) {
 
         fun changes(a: Settings, b: Settings, authenticator: Boolean = false): List<String> = buildList {
             fun compare(what: String, before: Collection<String>, after: Collection<String>) {
-                (after.toSet() - before.toSet()).forEach { add("$what added · $it") }
-                (before.toSet() - after.toSet()).forEach { add("$what removed · $it") }
+                (after.toSet() - before.toSet()).forEach { add(tr("{0} added · {1}", what, it)) }
+                (before.toSet() - after.toSet()).forEach { add(tr("{0} removed · {1}", what, it)) }
             }
-            compare(if (authenticator) "Allowlist (authenticator)" else "Allowlist", a.owners(), b.owners())
+            compare(if (authenticator) tr("Allowlist (authenticator)") else tr("Allowlist"), a.owners(), b.owners())
             val now = (ScheduleTime.read() ?: Instant.MIN)
+            val via = if (authenticator) tr(" (authenticator)") else ""
+            val oldGrants = a.allowUntil.filterValues { it > now }
+            val grants = b.allowUntil.filterValues { it > now }
             val before = a.blockedEntries().toSet()
             val after = b.blockedEntries().toSet()
             val oldPauses = a.temporaryBlocks().filterValues { it > now }
             val pauses = b.temporaryBlocks().filterValues { it > now }
             // One line per decision. A paused page may come from an open tab, so keep its
             // path out of the log. The current rule can still be inspected with the PIN.
-            fun scope(r: Request) = if (r is Request.Page) "Page on ${r.name}" else r.listKey
-            fun overlap(r: Request) = if (b.overlapsAllowlist(r)) " (on allowlist)" else ""
+            fun scope(r: Request) = if (r is Request.Page) tr("Page on {0}", r.name) else r.listKey
+            for ((r, end) in grants) if (oldGrants[r] != end)
+                add(tr("Allowed temporarily{0} · {1} · until {2}", via, scope(r), end.atZone(ScheduleTime.zone).toLocalDateTime()))
+            for (r in oldGrants.keys - grants.keys) add(tr("Temporary permission ended · {0}", scope(r)))
+            fun overlap(r: Request) = if (b.overlapsAllowlist(r)) tr(" (on allowlist)") else ""
             for (r in after - before) {
-                val action = if (r in oldPauses) "Pause changed to block" else "Block added"
+                val action = if (r in oldPauses) tr("Pause changed to block") else tr("Block added")
                 add("$action · ${if (r in oldPauses) scope(r) else r.listKey}${overlap(r)}")
             }
-            for (r in before - after) add("Block removed · ${r.listKey}")
+            for (r in before - after) add(tr("Block removed · {0}", r.listKey))
             for ((r, end) in pauses) {
                 if (oldPauses[r] != end) {
-                    if (b.overlapsAllowlist(r)) add("Allowlisted address paused · ${scope(r)}")
-                    else add(if (r is Request.Page) "Page paused" else "Site or host paused")
+                    if (b.overlapsAllowlist(r)) add(tr("Allowlisted address paused · {0}", scope(r)))
+                    else add(if (r is Request.Page) tr("Page paused") else tr("Site or host paused"))
                 }
             }
             for (r in oldPauses.keys - pauses.keys) {
                 if (r in after) {
-                    if (r in before) add("Pause changed to block · ${scope(r)}${overlap(r)}")
-                } else add(if (r is Request.Page) "Page pause ended" else "Site or host pause ended")
+                    if (r in before) add(tr("Pause changed to block · {0}{1}", scope(r), overlap(r)))
+                } else add(if (r is Request.Page) tr("Page pause ended{0}", via) else tr("Site or host pause ended{0}", via))
             }
             // Approvals and imports can also create a conflict with a pre-existing rule.
-            if (a.sites != b.sites || a.pages != b.pages) {
+            if (a.sites != b.sites || a.pages != b.pages || oldGrants != grants) {
                 for (r in (before intersect after) + (oldPauses.keys intersect pauses.keys))
                     if (!a.overlapsAllowlist(r) && b.overlapsAllowlist(r))
-                        add("Allowlist overlaps an existing block · ${scope(r)}")
+                        add(tr("Allowlist overlaps an existing block · {0}", scope(r)))
             }
-            compare("Group", a.timeGroups.map { it.name }, b.timeGroups.map { it.name })
+            compare(tr("Group"), a.timeGroups.map { it.name }, b.timeGroups.map { it.name })
             for (g in b.timeGroups) {
                 val old = a.group(g.name)
-                if (old?.pause != g.pause) add("${g.name} · " + if (g.pause == null) "Resumed" else "Paused")
-                if (old?.windows.orEmpty() != g.windows) add("${g.name} · Hours " +
-                    g.windows.joinToString(", ") { it.label(java.util.Locale.getDefault(), true) }.ifEmpty { "removed" })
+                if (old?.pause != g.pause) add("${g.name} · " + if (g.pause == null) tr("Resumed") else tr("Paused"))
+                if (old?.windows.orEmpty() != g.windows) add(tr("{0} · Hours ", g.name) +
+                    g.windows.joinToString(", ") { it.label(java.util.Locale.getDefault(), true) }.ifEmpty { tr("removed") })
                 if (old?.activeLimit != g.activeLimit) add("${g.name} · " +
-                    (g.activeLimit?.let { "${it.minutes} min/day, warning ${it.warnBefore} min" } ?: "Daily limit off"))
+                    (g.activeLimit?.let { tr("{0} min/day, warning {1} min", it.minutes, it.warnBefore) } ?: tr("Daily limit off")))
             }
             for ((before, after) in listOf(a.hours to b.hours, a.blockHours to b.blockHours)) {
                 for (owner in before.keys + after.keys) if (before[owner] != after[owner])
-                    add("$owner · ${before[owner] ?: "No group"} → ${after[owner] ?: "No group"}")
+                    add("$owner · ${before[owner] ?: tr("No group")} → ${after[owner] ?: tr("No group")}")
             }
             if (a.generalAccessGroup != b.generalAccessGroup)
-                add(b.generalAccessGroup?.let { "General access · $it" } ?: "Allowlist only")
-            if (a.youtubeFocus != b.youtubeFocus) add(if (b.youtubeFocus) "YouTube distractions hidden" else "YouTube distractions shown")
-            if (a.alsoAllow != b.alsoAllow || a.extras != b.extras || a.captcha != b.captcha ||
-                a.allowFiles != b.allowFiles || a.userMayRemove != b.userMayRemove || a.userMayBlock != b.userMayBlock ||
-                a.loadPictures != b.loadPictures || a.blockOtherSites != b.blockOtherSites) add("Site rules changed")
+                add(b.generalAccessGroup?.let { tr("General access · {0}", it) } ?: tr("Allowlist only"))
+            if (a.youtubeFocus != b.youtubeFocus) add(if (b.youtubeFocus) tr("YouTube distractions hidden") else tr("YouTube distractions shown"))
+            compare(tr("YouTube file"), a.activeYouTubeFiles.map { it.address }, b.activeYouTubeFiles.map { it.address })
+            for (site in b.protectedVideo.keys - a.protectedVideo.keys) add(tr("Protected video allowed · {0}", Settings.show(site)))
+            for (site in a.protectedVideo.keys - b.protectedVideo.keys) add(tr("Protected video removed · {0}", Settings.show(site)))
+            compare(tr("Helper host"), a.alsoAllow.map(Settings::show), b.alsoAllow.map(Settings::show))
+            // Taking a site off the list drops its helper hosts too. That's one decision, already listed above.
+            fun helpers(s: Settings) = s.liveExtras().filterKeys { it in b.owners() }
+                .flatMap { (owner, hosts) -> hosts.map { tr("{0} for {1}", Settings.show(it), Settings.ownerName(owner)) } }
+            compare(tr("Helper host"), helpers(a), helpers(b))
+            fun switched(what: String, before: Boolean, after: Boolean) {
+                if (before != after) add("$what · ${if (after) tr("On") else tr("Off")}")
+            }
+            for (check in Captcha.entries) switched(check.label, check in a.captcha, check in b.captcha)
+            switched(tr("Block parts from other sites"), a.blockOtherSites, b.blockOtherSites)
+            switched(tr("Open files you choose"), a.allowFiles, b.allowFiles)
+            switched(tr("Remove sites without the PIN"), a.userMayRemove, b.userMayRemove)
+            switched(tr("Block and pause without the PIN"), a.userMayBlock, b.userMayBlock)
+            switched(tr("Show pictures"), a.loadPictures, b.loadPictures)
         }
     }
 }

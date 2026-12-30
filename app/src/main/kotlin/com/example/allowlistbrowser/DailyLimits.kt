@@ -16,8 +16,8 @@ data class DailyLimit(
         fun legacyId(owner: String): UUID = UUID.nameUUIDFromBytes(owner.toByteArray())
     }
     fun problem(): String? = when {
-        minutes !in 1..MINUTES_PER_DAY -> "Enter a daily limit of 1 to 1,440 minutes."
-        warnBefore !in 0 until minutes -> "Use a warning shorter than the limit, or 0 for none."
+        minutes !in 1..MINUTES_PER_DAY -> tr("Enter a daily limit of 1 to 1,440 minutes.")
+        warnBefore !in 0 until minutes -> tr("Use a warning shorter than the limit, or 0 for none.")
         else -> null
     }
 
@@ -53,6 +53,7 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
         }.associateBy { it.group.name }
     }
     private val general = rules[settings.generalAccessGroup]
+    private val temporary = TemporaryAccess(settings.allowUntil)
     private val sites = settings.sitesList()
     private val pages = settings.pagesList()
     private var date = today
@@ -139,7 +140,7 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
         // An assigned site counts by membership even when general access is paused. Only
         // pages that need general access use the additional route into this same set.
         val generalUsed = generalGroup != null && general?.reached != true && !pause.activeAt(now.toInstant()) &&
-            generalGroup.grantsAccess(now) && addresses.any { !sites.allows(it) && !pages.allows(it) }
+            generalGroup.grantsAccess(now) && addresses.any { !sites.allows(it) && !pages.allows(it) && !temporary.allows(it, now) }
         if (general != null && generalUsed) next.add(general)
         if (review != null) countedGroups = buildSet {
             for ((name, entries) in members) if (entries.group.grantsAccess(now) && addresses.any(entries::matches)) add(name)
@@ -150,7 +151,7 @@ class DailyLimits(settings: Settings, today: LocalDate, saved: String = "", priv
             if (rule.needsWarning && rule.used >= rule.limit.warningAt) {
                 rule.warnedAt = rule.limit.warningAt
                 val left = rule.minutesLeft
-                warnings += "$left ${if (left == 1) "minute" else "minutes"} left today in ${rule.group.name}."
+                warnings += tr("{0} {1} left today in {2}.", left, if (left == 1) tr("minute") else tr("minutes"), rule.group.name)
             }
             delay = minOf(delay, rule.remaining)
             if (rule.needsWarning) delay = minOf(delay, rule.limit.warningAt - rule.used)

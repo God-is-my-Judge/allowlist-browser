@@ -19,7 +19,7 @@ import kotlin.concurrent.thread
 internal fun addHomeShortcut(activity: Activity, url: String, title: String, valid: () -> Boolean) {
     val page = Bookmark.of(url, title) ?: return
     val host = Allowlist.parseAddress(page.url, false)?.host ?: return
-    fun failed() = Toast.makeText(activity, "Your Home screen couldn’t add this shortcut.", Toast.LENGTH_LONG).show()
+    fun failed() = Toast.makeText(activity, tr("Your Home screen couldn’t add this shortcut."), Toast.LENGTH_LONG).show()
     val manager = activity.getSystemService(ShortcutManager::class.java) ?: return failed()
     if (!manager.isRequestPinShortcutSupported) return failed()
     val name = EditText(activity).apply {
@@ -35,7 +35,7 @@ internal fun addHomeShortcut(activity: Activity, url: String, title: String, val
         setPadding(side, 0, side, 0)
         addView(name)
         addView(TextView(activity).apply {
-            text = "Your launcher will receive this name and address. Access is checked each time you open it."
+            text = tr("Your launcher will receive this name and address. Access is checked each time you open it.")
             setTextColor(Ui.GREY)
         })
         addView(TextView(activity).apply {
@@ -46,15 +46,15 @@ internal fun addHomeShortcut(activity: Activity, url: String, title: String, val
             setPadding(0, Ui.dp(activity, 8), 0, 0)
         })
     }
-    AlertDialog.Builder(activity).setTitle("Add to Home screen").setView(android.widget.ScrollView(activity).apply { addView(body) })
-        .setNegativeButton("Cancel", null).setPositiveButton("Add") { _, _ ->
+    AlertDialog.Builder(activity).setTitle(tr("Add to Home screen")).setView(android.widget.ScrollView(activity).apply { addView(body) })
+        .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Add")) { _, _ ->
             if (!valid()) {
-                Toast.makeText(activity, "The page or its access changed.", Toast.LENGTH_SHORT).show()
+                Toast.makeText(activity, tr("The page or its access changed."), Toast.LENGTH_SHORT).show()
                 return@setPositiveButton
             }
             val label = name.text.toString().trim().ifEmpty { host }
             // Android asks for shortcut work to stay off the main thread.
-            thread(name = "Home screen shortcut") {
+            thread(name = tr("Home screen shortcut")) {
                 val sent = runCatching {
                     val shortcut = ShortcutInfo.Builder(activity, UUID.randomUUID().toString())
                         .setShortLabel(label)

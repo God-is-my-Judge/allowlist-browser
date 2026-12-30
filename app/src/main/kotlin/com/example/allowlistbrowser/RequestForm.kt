@@ -26,8 +26,8 @@ internal object RequestForm {
         val known = suggested.ifBlank {
             (store.bookmarks() + store.history()).firstOrNull { it.url == url }?.title.orEmpty()
         }
-        val title = field("Title (optional)", RequestInfo.TITLE_LIMIT).apply { setText(known) }
-        val reason = field("Why are you asking? (optional)", RequestInfo.REASON_LIMIT)
+        val title = field(tr("Title (optional)"), RequestInfo.TITLE_LIMIT).apply { setText(known) }
+        val reason = field(tr("Why are you asking? (optional)"), RequestInfo.REASON_LIMIT)
         val body = LinearLayout(activity).apply {
             orientation = LinearLayout.VERTICAL
             val edge = Ui.dp(activity, 22)
@@ -36,10 +36,10 @@ internal object RequestForm {
             addView(title)
             addView(reason)
         }
-        AlertDialog.Builder(activity).setTitle("Ask for approval")
+        AlertDialog.Builder(activity).setTitle(tr("Ask for approval"))
             .setView(ScrollView(activity).apply { addView(body) })
-            .setNegativeButton("Cancel", null)
-            .setPositiveButton("Send request") { _, _ ->
+            .setNegativeButton(tr("Cancel"), null)
+            .setPositiveButton(tr("Send request")) { _, _ ->
                 val pending = store.requests()
                 val problem = Request.problem(request, pending, store.list())
                 if (problem == null) store.saveRequests(pending + request,

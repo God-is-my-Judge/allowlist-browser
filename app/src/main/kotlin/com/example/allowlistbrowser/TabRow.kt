@@ -77,7 +77,7 @@ internal class TabRow(
             val details = LinearLayout(c).apply { gravity = Gravity.CENTER_VERTICAL }
             // Never let the URL truncate the temporary-session indicator.
             if (temporary) details.addView(TextView(c).apply {
-                this.text = if (address.isEmpty()) "Temporary" else "Temporary · "
+                this.text = if (address.isEmpty()) tr("Temporary") else tr("Temporary · ")
                 textSize = 13f
                 setTextColor(Ui.GREY)
                 setTypeface(typeface, Typeface.BOLD)

@@ -5,7 +5,9 @@ package com.example.allowlistbrowser
 internal object SiteFiles {
     private val hosts = mapOf(
         "amazon.com" to "m.media-amazon.com images-na.ssl-images-amazon.com proxy-prod.tempo.digital.a2z.com proxy-prod.us-east-1.tempo.digital.a2z.com",
-        "youtube.com" to "i.ytimg.com",
+        // Prime Video's film host has a new name for every viewer, so its whole delivery domain is offered.
+        "primevideo.com" to "m.media-amazon.com images-na.ssl-images-amazon.com cloudfront.xp-assets.aiv-cdn.net *.pv-cdn.net",
+        "youtube.com" to YouTubeFile.recommended.filter { it.path == null && !it.existing }.joinToString(" ") { it.host },
         "wikipedia.org" to "upload.wikimedia.org thumb.wikimedia.org",
         "google.com" to "www.gstatic.com maps.gstatic.com",
         "bing.com" to "t.ssl.ak.dynamic.tiles.virtualearth.net assets.msn.com",
@@ -57,10 +59,40 @@ internal object SiteFiles {
         val covered = Allowlist(s.sites + s.alsoAllow + s.extras[owner].orEmpty() + s.blockedSites + s.siteBlockUntil.keys)
         if (matches.key == "live.com" && !covers("login.live.com")) return emptyList()
         return matches.value.split(' ').filterNot {
-            covered.allowsHost(it) ||
+            covered.allowsHost(it.replace("*.", "any.")) ||
                 it.endsWith(".tempo.digital.a2z.com") && !covers("luna.amazon.com") ||
                 it == "appleid.cdn-apple.com" && !covers("account.apple.com") ||
                 it == "is1-ssl.mzstatic.com" && site == "account.apple.com"
-        }.map { Allowlist.Entry(it) }
+        }.map { Allowlist.Entry(it.removePrefix("*."), it.startsWith("*.")) }
+    }
+}
+
+/** Review the permanent owner's existing extras, known suggestions and actually refused hosts
+ * together. A web page never gets to select its own hosts. No URL parameters or wildcards are
+ * inferred from the report. Embedded documents and CAPTCHA use their own approval flows. */
+internal class FileReview(settings: Settings, val owner: String, observed: Collection<String>) {
+    val saved = settings.extras[owner].orEmpty()
+    private val youtube = settings.allowedEntries().any { it.listKey == owner && it.isYouTubeEntry() }
+    private val suggestions = if (youtube) emptyList() else SiteFiles.suggestions(settings, owner)
+    private val covered = Allowlist(settings.sites + settings.alsoAllow + saved + suggestions)
+    private val blocks = Allowlist(settings.blockedSites + settings.siteBlockUntil.keys)
+    private val reported = observed.asSequence().filter { Allowlist.normalizeHost(it) == it }
+        .distinct().filterNot { host ->
+            covered.allowsHost(host) || blocks.allowsHost(host) ||
+                youtube && YouTubeFile.knownHost(host)
+        }.map { Allowlist.Entry(it) }.toList()
+
+    val entries = if (owner !in settings.owners()) emptyList() else (saved + suggestions + reported).distinct()
+    fun checked(entry: Allowlist.Entry) = entry in saved || entry in suggestions
+
+    fun applyTo(s: Settings, chosen: Set<Allowlist.Entry>): Settings {
+        if (owner !in s.owners()) return s
+        return entries.fold(s) { list, entry ->
+            when {
+                entry in chosen -> list.withExtra(owner, entry)
+                entry in saved -> list.withoutExtra(owner, entry)
+                else -> list
+            }
+        }
     }
 }

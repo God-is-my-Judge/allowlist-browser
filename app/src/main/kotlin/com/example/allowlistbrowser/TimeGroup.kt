@@ -23,20 +23,20 @@ data class TimeWindow(val days: Set<DayOfWeek>, val start: LocalTime, val stop: 
     }
 
     fun problem(): String? = when {
-        days.isEmpty() -> "Choose at least one day."
-        start == stop -> "Choose different start and stop times."
-        start.second != 0 || start.nano != 0 || stop.second != 0 || stop.nano != 0 -> "Use hours and minutes."
+        days.isEmpty() -> tr("Choose at least one day.")
+        start == stop -> tr("Choose different start and stop times.")
+        start.second != 0 || start.nano != 0 || stop.second != 0 || stop.nano != 0 -> tr("Use hours and minutes.")
         else -> null
     }
 
     fun label(locale: Locale, is24Hour: Boolean): String {
         val daysLabel = when (days) {
-            DayOfWeek.values().toSet() -> "Every day"
-            weekdays -> "Weekdays"
+            DayOfWeek.values().toSet() -> tr("Every day")
+            weekdays -> tr("Weekdays")
             else -> days.sorted().joinToString(", ") { it.getDisplayName(java.time.format.TextStyle.SHORT, locale) }
         }
         return "$daysLabel · ${format(start, locale, is24Hour)}–${format(stop, locale, is24Hour)}" +
-            if (stop < start) " (next day)" else ""
+            if (stop < start) tr(" (next day)") else ""
     }
 
     fun encode(): String = "${days.sorted().joinToString(",") { it.value.toString() }}\t$start\t$stop"
@@ -101,9 +101,9 @@ data class TimeGroup(
 
     fun problem(): String? {
         if (name.isBlank() || name != name.trim() || name.length > 80 || name.any { it.isISOControl() || it == '\u2028' || it == '\u2029' }) {
-            return "Enter a group name of 1 to 80 characters on one line."
+            return tr("Enter a group name of 1 to 80 characters on one line.")
         }
-        if (windows.isEmpty() && limit == null) return "Add a time window or set a daily limit."
+        if (windows.isEmpty() && limit == null) return tr("Add a time window or set a daily limit.")
         limit?.problem()?.let { return it }
         return windows.firstNotNullOfOrNull { it.problem() }
     }

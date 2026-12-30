@@ -41,7 +41,7 @@ internal object ScheduleTime {
     @Volatile var zone: ZoneId = ZoneId.systemDefault()
     @Volatile var read: () -> Instant? = { Instant.now() }
     fun now(zone: ZoneId = this.zone): ZonedDateTime? = read()?.atZone(zone)
-    const val UNAVAILABLE = "Waiting for network time. Connect to the internet and try again."
+    val UNAVAILABLE get() = tr("Waiting for network time. Connect to the internet and try again.")
 }
 
 /** Gecko's startup-only proxy has Date but no elapsedRealtime. Correct its epoch and use UTC

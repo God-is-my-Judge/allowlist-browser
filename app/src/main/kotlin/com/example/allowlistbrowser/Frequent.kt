@@ -185,10 +185,12 @@ data class Frequent(val sites: Map<String, Site> = emptyMap(), val hidden: List<
 }
 
 /** The new-tab page's sections, and which comes first (Settings › Browser; not behind the PIN). */
-enum class StartFirst(val pref: String, val label: String) {
+enum class StartFirst(val pref: String, private val originalLabel: String) {
     BOOKMARKS("bookmarks", "Bookmarks"),
     SITES("sites", "Sites you chose"),
     FREQUENT("frequent", "Frequent");
+
+    val label get() = tr(originalLabel)
 
     /** All three sections, this one first and the others in their usual order. */
     fun order(): List<StartFirst> = listOf(this) + entries.filter { it != this }

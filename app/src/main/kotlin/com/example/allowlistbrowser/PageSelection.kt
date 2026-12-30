@@ -24,7 +24,7 @@ internal class PageSelection(activity: Activity, private val copy: (String) -> U
         if (id == COPY_CLEAN) cleaned() != null else super.isActionAvailable(id)
 
     override fun prepareAction(id: String, item: MenuItem) {
-        if (id == COPY_CLEAN) item.title = "Copy clean link" else super.prepareAction(id, item)
+        if (id == COPY_CLEAN) item.title = tr("Copy clean link") else super.prepareAction(id, item)
     }
 
     override fun performAction(id: String, item: MenuItem): Boolean {

@@ -4,7 +4,7 @@ import android.content.SharedPreferences
 import android.media.session.PlaybackState
 import org.mozilla.geckoview.MediaSession.Feature
 
-internal enum class MediaButton(val label: String, val icon: Int, val transport: Long, val seconds: Int = 0) {
+internal enum class MediaButton(private val originalLabel: String, val icon: Int, val transport: Long, val seconds: Int = 0) {
     BACK("Back 15 seconds", R.drawable.ic_back_15, PlaybackState.ACTION_REWIND, -15),
     BACK_30("Back 30 seconds", R.drawable.ic_back_30, PlaybackState.ACTION_REWIND, -30),
     FORWARD_15("Forward 15 seconds", R.drawable.ic_forward_15, PlaybackState.ACTION_FAST_FORWARD, 15),
@@ -12,16 +12,20 @@ internal enum class MediaButton(val label: String, val icon: Int, val transport:
     PREVIOUS("Previous", android.R.drawable.ic_media_previous, PlaybackState.ACTION_SKIP_TO_PREVIOUS),
     NEXT("Next", android.R.drawable.ic_media_next, PlaybackState.ACTION_SKIP_TO_NEXT);
 
+    val label get() = tr(originalLabel)
+
     val action = "com.example.allowlistbrowser.$name"
 }
 
 /** Keep the original track preference. A time jump can now select either interval. */
 internal enum class PlaybackSide(
-    val title: String, private val key: String, val track: MediaButton, val fallback: MediaButton,
+    private val originalTitle: String, private val key: String, val track: MediaButton, val fallback: MediaButton,
     val alternate: MediaButton, private val preferTrack: Boolean,
 ) {
     BACK("Back button", "media-prefer-previous", MediaButton.PREVIOUS, MediaButton.BACK, MediaButton.BACK_30, false),
     FORWARD("Forward button", "media-prefer-next", MediaButton.NEXT, MediaButton.FORWARD, MediaButton.FORWARD_15, true);
+
+    val title get() = tr(originalTitle)
 
     val choices = listOf(fallback, alternate).sortedBy { kotlin.math.abs(it.seconds) } + track
 

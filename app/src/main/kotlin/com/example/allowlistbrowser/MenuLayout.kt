@@ -1,12 +1,14 @@
 package com.example.allowlistbrowser
 
-internal enum class MenuPlace(val label: String, val code: Char) {
-    MAIN("Main", '+'), MORE("More", '-'), OFF("Off", '!')
+internal enum class MenuPlace(private val originalLabel: String, val code: Char) {
+    MAIN("Main", '+'), MORE("More", '-'), OFF("Off", '!');
+
+    val label get() = tr(originalLabel)
 }
 
 /** The paired rows stay together. The navigation strip, Settings and Edit menu have fixed homes. */
 internal enum class MenuTool(
-    val label: String, val description: String = label, val initial: MenuPlace = MenuPlace.MORE,
+    private val originalLabel: String, private val originalDescription: String = originalLabel, val initial: MenuPlace = MenuPlace.MORE,
 ) {
     BOOKMARKS("Bookmarks", "Bookmarks and Add", MenuPlace.MAIN),
     FIND("Find", "Find in page and across tabs", MenuPlace.MAIN),
@@ -23,6 +25,9 @@ internal enum class MenuTool(
     GROUPS("Groups", "Tab groups", MenuPlace.OFF),
     RECENT("Recent", "Recently closed tabs"),
     TEMPORARY("Temporary", "New temporary tab");
+
+    val label get() = tr(originalLabel)
+    val description get() = tr(originalDescription)
 
     companion object {
         val rows = listOf(BOOKMARKS, FIND)

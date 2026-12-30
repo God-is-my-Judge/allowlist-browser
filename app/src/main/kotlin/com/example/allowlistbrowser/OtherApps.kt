@@ -15,11 +15,15 @@ import java.net.URLDecoder
  */
 object OtherApps {
 
-    enum class Kind(val app: String, val things: String, val copy: String) {
+    enum class Kind(private val originalApp: String, private val originalThings: String, private val originalCopy: String) {
         PHONE("phone app", "phone numbers", "Copy number"),
         EMAIL("email app", "email addresses", "Copy email address"),
         MESSAGE("messages app", "text messages", "Copy number"),
-        PLACE("maps app", "places", "Copy place"),
+        PLACE("maps app", "places", "Copy place");
+
+        val app get() = tr(originalApp)
+        val things get() = tr(originalThings)
+        val copy get() = tr(originalCopy)
     }
 
     private val KINDS = mapOf(
@@ -41,8 +45,8 @@ object OtherApps {
     )
 
     /** Why a link for any other app is refused (an `intent:` link, an app store, an app's own scheme). */
-    const val REFUSED = "This link is for another app. From this browser, only phone, email, " +
-        "text-message and map links open other apps."
+    val REFUSED get() = tr("This link is for another app. From this browser, only phone, email, " +
+        "text-message and map links open other apps.")
 
     /** True when [url] is meant for an app other than these: refused, with [REFUSED] as the reason. */
     fun forAnotherApp(url: String): Boolean {

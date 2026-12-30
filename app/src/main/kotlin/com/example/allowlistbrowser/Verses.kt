@@ -13,7 +13,14 @@ data class Verse(
     private val givenNotice: String? = null,
     /** From a verse file's "Read:" line: an address with {ref} where the reference goes. */
     private val givenRead: String? = null,
+    /** Supplied card heading, which can be an editorial excerpt. Never synthesize a quotation. */
+    val heading: String? = null,
 ) {
+    fun displayRef(reference: String = ref): String =
+        if (heading != null && (reference.endsWith(")") || reference.endsWith("）"))) reference
+        else if (translation == "IDTSITL" && (reference.endsWith(" (TSI)") || reference.endsWith(" (TL)"))) reference
+        else "$reference ($translation)"
+
 
     /** The full passage on Blue Letter Bible, in the same translation. */
     val link: String get() = Verses.blbUrl(ref, translation)
@@ -125,7 +132,7 @@ object Verses {
         fun endSection() {
             endVerse()
             translation?.let { t ->
-                out += Section(t, notice, verses.distinctBy { it.ref }
+                out += Section(t, notice, verses.distinctBy { it.ref to if (t == "SVD") it.text else "" }
                     .map { it.copy(givenNotice = notice.ifBlank { null }, givenRead = read.ifBlank { null }) }, read)
             }
             verses.clear(); notice = ""; read = ""
@@ -201,6 +208,8 @@ object Verses {
         "1 john" to "1Jo", "2 john" to "2Jo", "3 john" to "3Jo", "jude" to "Jde", "revelation" to "Rev",
     )
 
+    private val ONE_CHAPTER = setOf("Oba", "Phm", "2Jo", "3Jo", "Jde")
+
     private val BOOK_AND_REST = Regex("^((?:[1-3](?:st|nd|rd)?\\s*)?[A-Za-z]+\\.?(?:\\s+of\\s+[A-Za-z]+)?)\\s+(\\d.*)$")
 
     /** A book name or a plain abbreviation of one ("Josh.", "Heb", "1 Thess"). */
@@ -227,6 +236,7 @@ object Verses {
             BOOK_AND_REST.find(p)?.let { m ->
                 code = code(m.groupValues[1]) ?: return null
                 p = m.groupValues[2].trim()
+                if (code in ONE_CHAPTER) chapter = "1"   // "Jude 3-5"
             }
             val c = code ?: return null
             when {

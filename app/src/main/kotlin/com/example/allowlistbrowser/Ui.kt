@@ -92,14 +92,14 @@ object Ui {
         }
     }
 
-    fun nextOpening(c: Context, whenOpen: java.time.LocalDateTime) = "Next open ${openingTime(c, whenOpen)}."
+    fun nextOpening(c: Context, whenOpen: java.time.LocalDateTime) = tr("Next open {0}.", openingTime(c, whenOpen))
 
     fun openingTime(c: Context, whenOpen: java.time.LocalDateTime): String {
         val locale = c.resources.configuration.locales[0]
         val day = whenOpen.toLocalDate().format(java.time.format.DateTimeFormatter.ofPattern("EEE, MMM d", locale))
         val time = TimeWindow.format(whenOpen.toLocalTime(), locale, android.text.format.DateFormat.is24HourFormat(c))
         val zone = ScheduleTime.zone
-        return "$day at $time" + if (zone != java.time.ZoneId.systemDefault()) " (" + zone.id + ")" else ""
+        return tr("{0} at {1}", day, time) + if (zone != java.time.ZoneId.systemDefault()) " (" + zone.id + ")" else ""
     }
 
     fun rounded(c: Context, fill: Int, radius: Int = 12, stroke: Int? = null) = GradientDrawable().apply {
@@ -121,7 +121,7 @@ object Ui {
     fun menuReference(c: Context, text: String, sizeSp: Float, ink: Int = INK): CharSequence {
         val at = text.indexOf('⋮')
         if (at < 0) return text
-        val label = "Menu"
+        val label = tr("Menu")
         val shown = SpannableStringBuilder(text).replace(at, at + 1, label)
         val icon = c.getDrawable(R.drawable.ic_more_vertical)?.mutate() ?: return shown
         val size = TypedValue.applyDimension(TypedValue.COMPLEX_UNIT_SP, sizeSp, c.resources.displayMetrics).roundToInt()
@@ -220,7 +220,7 @@ object Ui {
     }
 
     /** The same untinted doorway in the page menu and the tab switcher. */
-    fun newTabButton(c: Context, create: () -> Unit) = button(c, "New tab", onClick = create).apply {
+    fun newTabButton(c: Context, create: () -> Unit) = button(c, tr("New tab"), onClick = create).apply {
         minWidth = 0
         minimumWidth = 0
         leadingIcon(c, this, R.drawable.ic_app, null)
@@ -248,16 +248,16 @@ object Ui {
     private fun passagePin(c: Context, v: Verse): ImageButton {
         fun ImageButton.drawPin(pinned: Boolean) {
             isSelected = pinned
-            contentDescription = if (pinned) "Unpin passage" else "Pin passage"
+            contentDescription = if (pinned) tr("Unpin passage") else tr("Pin passage")
             imageTintList = ColorStateList.valueOf(if (pinned) PAPER else BLUE)
             val circle = rounded(c, if (pinned) BLUE else SAND, radius = 24, stroke = BLUE)
             background = pressable(android.graphics.drawable.InsetDrawable(circle, dp(c, 6)))
         }
-        return iconButton(c, R.drawable.ic_pin, "Pin passage") { button ->
+        return iconButton(c, R.drawable.ic_pin, tr("Pin passage")) { button ->
             val pin = !c.isPinned(v)
             c.pinPassage(v, pin)
             (button as ImageButton).drawPin(pin)
-            android.widget.Toast.makeText(c, if (pin) "Passage pinned on new tabs" else "Passage unpinned",
+            android.widget.Toast.makeText(c, if (pin) tr("Passage pinned on new tabs") else tr("Passage unpinned"),
                 android.widget.Toast.LENGTH_SHORT).show()
         }.apply { drawPin(c.isPinned(v)) }
     }
@@ -307,7 +307,7 @@ object Ui {
      */
     fun showFold(
         head: TextView, title: CharSequence, open: Boolean, atEnd: Boolean = false,
-        spoken: String = "$title, ${if (open) "open; tap to close" else "closed; tap to open"}",
+        spoken: String = "$title, ${if (open) tr("open; tap to close") else tr("closed; tap to open")}",
     ) {
         head.text = title
         head.contentDescription = spoken
@@ -380,12 +380,14 @@ object Ui {
         }
         val links = buildList<View> {
             reader?.let { url ->
-                val host = android.net.Uri.parse(url).host ?: "its reader"
-                val label = if (host == "read.csbible.com") "Read from the first verse at $host" else "Read at $host"
+                val host = android.net.Uri.parse(url).host ?: tr("its reader")
+                val label = if (host == "read.csbible.com") tr("Read from the first verse at {0}", host) else tr("Read at {0}", host)
                 add(linkLine(label, url))
             }
-            if (onLink != null && !blbInPermissions) add(linkLine("Read it all on Blue Letter Bible", v.link))
-            if (pin != null && isNotEmpty()) this[0] = endOfLine(c, first(), pin)
+            if (onLink != null && !blbInPermissions && v.heading == null) add(linkLine(tr("Read it all on Blue Letter Bible"), v.link))
+            if (pin != null) {
+                if (isEmpty()) add(pin) else this[0] = endOfLine(c, first(), pin)
+            }
         }
         val body = LinearLayout(c).apply {
             orientation = LinearLayout.VERTICAL
@@ -394,7 +396,7 @@ object Ui {
             links.forEach { addView(it) }
         }
         // The new-tab body stays visible when folded so it can show the first line.
-        val name = v.ref + " (" + v.translation + ")"
+        val name = v.displayRef()
         val box = fold(c, name, body, open = true, titleColor = BLUE)
         val head = box.getChildAt(0) as TextView
         head.setTypeface(head.typeface, Typeface.BOLD)
@@ -410,8 +412,8 @@ object Ui {
         val shortRef = quotedRef?.takeIf { previewFrom != null }
         fun draw(o: Boolean) {
             val ref = if (o || shortRef == null) v.ref else shortRef
-            showFold(head, ref + " (" + v.translation + ")", o,
-                spoken = "$ref, ${v.translation}, ${if (o) "expanded; tap to collapse" else "collapsed; tap to expand"}")
+            showFold(head, v.displayRef(ref), o,
+                spoken = "$ref, ${v.translation}, ${if (o) tr("expanded; tap to collapse") else tr("collapsed; tap to expand")}")
             if (previewFrom == null) {
                 text.maxLines = if (o) Int.MAX_VALUE else 1
                 text.ellipsize = if (o) null else TextUtils.TruncateAt.END
@@ -463,9 +465,9 @@ object Ui {
         }
         fun draw() {
             val shown = text.visibility == View.VISIBLE
-            showFold(toggle, "© Permissions", shown, atEnd = true,
-                spoken = "${verse.translation} copyright notice and permissions, " +
-                    if (shown) "shown below the verse; tap to hide" else "hidden; tap to show below the verse")
+            showFold(toggle, tr("© Permissions"), shown, atEnd = true,
+                spoken = tr("{0} copyright notice and permissions, ", verse.translation) +
+                    if (shown) tr("shown below the verse; tap to hide") else tr("hidden; tap to show below the verse"))
         }
         toggle.setOnClickListener {
             text.visibility = if (text.visibility == View.VISIBLE) View.GONE else View.VISIBLE

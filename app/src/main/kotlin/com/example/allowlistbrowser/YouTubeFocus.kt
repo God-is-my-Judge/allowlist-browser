@@ -63,17 +63,17 @@ internal class YouTubeFocusNotice(private val parent: FrameLayout) {
             addView(LinearLayout(context).apply {
                 gravity = Gravity.CENTER_VERTICAL
                 addView(TextView(context).apply {
-                    text = "YouTube focus is on"
+                    text = tr("YouTube focus is on")
                     textSize = 18f
                     setTextColor(Ui.INK)
                     typeface = Typeface.DEFAULT_BOLD
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                addView(Ui.iconButton(context, R.drawable.ic_close, "Dismiss YouTube focus notice") { hide() }.apply {
+                addView(Ui.iconButton(context, R.drawable.ic_close, tr("Dismiss YouTube focus notice")) { hide() }.apply {
                     background = Ui.pressable(Ui.rounded(context, Ui.PAPER, radius = 24))
                 }, LinearLayout.LayoutParams(dp(48), dp(48)))
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
             addView(TextView(context).apply {
-                text = "Shorts, comments and recommendations are hidden. To change this, search Settings for “YouTube” and ask your trusted partner to enter the PIN."
+                text = tr("Shorts, comments and recommendations are hidden. To change this, search Settings for “YouTube” and ask your trusted partner to enter the PIN.")
                 textSize = 16f
                 setLineSpacing(0f, 1.12f)
                 setTextColor(Ui.INK)

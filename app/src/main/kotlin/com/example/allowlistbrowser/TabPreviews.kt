@@ -43,7 +43,7 @@ internal interface TabPreviews<T : Any> {
     /** [unavailable]: what the card says where there's no picture. */
     data class Row<T>(
         val tab: T, val view: View, val actions: View, val title: String,
-        val unavailable: String = "Preview unavailable", val address: String = "", val savedId: String? = null,
+        val unavailable: String = tr("Preview unavailable"), val address: String = "", val savedId: String? = null,
     )
 
     fun rows(rows: List<Row<T>>)

@@ -64,6 +64,13 @@ class VersesTest {
         assertEquals("https://www.blueletterbible.org/search/preSearch.cfm?Criteria=Hezekiah%201%3A1&t=CSB", Verses.blbUrl("Hezekiah 1:1"))
     }
 
+    @Test fun booksWithOneChapterNeedNoChapterNumber() {
+        assertEquals(listOf("Jde 1:3-5", "Jde 1:22-23"), Verses.pieces("Jude 3-5, 22-23"))
+        assertEquals(listOf("Jde 1:3"), Verses.pieces("Jude 1:3"))
+        assertEquals(listOf("Jhn 3:16", "Jde 1:3"), Verses.pieces("John 3:16; Jude 3"))
+        assertNull(Verses.pieces("John 3"))
+    }
+
     @Test fun everyBundledVerseReadsAndLinks() {
         val sections = Verses.parseMarkdown(File("src/main/assets/verses/verses.md").readText())
         assertEquals(listOf("CSB", "LSB"), sections.map { it.translation })

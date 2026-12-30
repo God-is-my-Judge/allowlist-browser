@@ -30,9 +30,9 @@ internal class PageOutput(private val activity: Activity) {
     @SuppressLint("UnsafeOptInUsageError")
     fun start(session: GeckoSession, url: String, title: String, print: Boolean, allowed: () -> Boolean) {
         if (!allowed() || progress != null) return
-        val name = DownloadFiles.safeName(title.ifBlank { "Page" }).take(115) + ".pdf"
-        val busy = AlertDialog.Builder(activity).setMessage(if (print) "Preparing to print…" else "Saving PDF…")
-            .setNegativeButton("Cancel") { dialog, _ -> dialog.cancel() }.create()
+        val name = DownloadFiles.safeName(title.ifBlank { tr("Page") }).take(115) + ".pdf"
+        val busy = AlertDialog.Builder(activity).setMessage(if (print) tr("Preparing to print…") else tr("Saving PDF…"))
+            .setNegativeButton(tr("Cancel")) { dialog, _ -> dialog.cancel() }.create()
         fun finish(message: String? = null) {
             if (progress !== busy) return
             progress = null
@@ -43,7 +43,7 @@ internal class PageOutput(private val activity: Activity) {
         busy.setCanceledOnTouchOutside(false)
         busy.show()
         busy.window?.setGravity(Gravity.BOTTOM)
-        val failure = "Couldn’t create a PDF of this page."
+        val failure = tr("Couldn’t create a PDF of this page.")
         try {
             val cancelled = java.util.concurrent.atomic.AtomicBoolean()
             val pdf = session.saveAsPdf()
@@ -54,7 +54,7 @@ internal class PageOutput(private val activity: Activity) {
             }
             pdf.accept({ stream ->
                 if (stream == null) { finish(failure); return@accept }
-                thread(name = "Page PDF") {
+                thread(name = tr("Page PDF")) {
                     val staged = runCatching {
                         stream.use { files.stage(it, name, "application/pdf", url, cancelled::get) }
                     }.getOrNull()
@@ -68,9 +68,9 @@ internal class PageOutput(private val activity: Activity) {
                                 activity.getSystemService(PrintManager::class.java).print(name, PdfJob(staged, name), null)
                             } catch (_: Exception) {
                                 staged.deleteRecursively()
-                                Toast.makeText(activity, "Printing is unavailable.", Toast.LENGTH_LONG).show()
+                                Toast.makeText(activity, tr("Printing is unavailable."), Toast.LENGTH_LONG).show()
                             }
-                        } else if (files.finish(staged)) finish("PDF saved in Downloads.")
+                        } else if (files.finish(staged)) finish(tr("PDF saved in Downloads."))
                         else { staged.deleteRecursively(); finish(failure) }
                     }
                 }
@@ -91,12 +91,12 @@ private class PdfJob(private val folder: File, private val name: String) : Print
             val count = renderer().use { it.pageCount }
             result.onLayoutFinished(PrintDocumentInfo.Builder(name).setPageCount(count)
                 .setContentType(PrintDocumentInfo.CONTENT_TYPE_DOCUMENT).build(), old != new)
-        } catch (_: Exception) { result.onLayoutFailed("Couldn’t open this PDF.") }
+        } catch (_: Exception) { result.onLayoutFailed(tr("Couldn’t open this PDF.")) }
     }
 
     override fun onWrite(ranges: Array<out PageRange>, destination: ParcelFileDescriptor,
                          signal: CancellationSignal, callback: WriteResultCallback) {
-        thread(name = "Print page") {
+        thread(name = tr("Print page")) {
             try {
                 ParcelFileDescriptor.AutoCloseOutputStream(destination).use { output ->
                     if (ranges.singleOrNull() == PageRange.ALL_PAGES) file.inputStream().use { it.copyTo(output) }
@@ -127,7 +127,7 @@ private class PdfJob(private val folder: File, private val name: String) : Print
                 }
                 if (signal.isCanceled) callback.onWriteCancelled() else callback.onWriteFinished(ranges)
             } catch (_: Exception) {
-                if (signal.isCanceled) callback.onWriteCancelled() else callback.onWriteFailed("Printing failed.")
+                if (signal.isCanceled) callback.onWriteCancelled() else callback.onWriteFailed(tr("Printing failed."))
             }
         }
     }

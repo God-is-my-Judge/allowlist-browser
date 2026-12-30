@@ -2,10 +2,12 @@ package com.example.allowlistbrowser
 
 /** The phone can change the active palette without changing either saved choice. */
 internal data class BrowserTheme(val mode: Mode, val pureBlack: Boolean) {
-    enum class Mode(val key: String, val label: String) {
+    enum class Mode(val key: String, private val originalLabel: String) {
         SYSTEM("system", "Follow system"),
         LIGHT("light", "Light"),
-        DARK("dark", "Dark"),
+        DARK("dark", "Dark");
+
+        val label get() = tr(originalLabel)
     }
 
     enum class Palette { LIGHT, DARK, BLACK }

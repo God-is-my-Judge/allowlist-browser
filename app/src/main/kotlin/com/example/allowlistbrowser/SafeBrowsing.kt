@@ -82,11 +82,11 @@ object SafeBrowsing {
     fun on(saved: Boolean?, generalAccess: Boolean): Boolean = saved ?: generalAccess
 
     /** What Settings says next to the switch, before it's turned on (Google asks for this). */
-    const val SETTING = "Check sites with Google Safe Browsing"
+    val SETTING get() = tr("Check sites with Google Safe Browsing")
     /** The two switches under [SETTING], one per browser mode. */
-    const val SWITCH_ALLOWLIST_ONLY = "With Allowlist only"
-    const val SWITCH_GENERAL_ACCESS = "With general access"
-    const val SETTING_NOTE = "Shares limited information with Google, to warn before a page Google has reported as " +
+    val SWITCH_ALLOWLIST_ONLY get() = tr("With Allowlist only")
+    val SWITCH_GENERAL_ACCESS get() = tr("With general access")
+    val SETTING_NOTE get() = tr("Shares limited information with Google, to warn before a page Google has reported as " +
         "deceptive or harmful, even one on your list. It can only stop a page, never open one. Each browser mode has " +
         "its own switch. Unless you change them, it's off with Allowlist only, where every site is one you chose, " +
         "and on with general access, when sites off your list can open.\n\n" +
@@ -94,29 +94,26 @@ object SafeBrowsing {
         "matches, it sends Google a short piece of a scrambled form of the address (never the address) to " +
         "confirm. Google sees your IP address when the browser connects.\n\n" +
         "Google can't guarantee its information is complete and error-free: some risky sites aren't reported, " +
-        "and some safe ones are reported by mistake."
+        "and some safe ones are reported by mistake.")
 
     /** In the general access confirmation, above a ticked box, before it turns on with general access. */
-    const val WITH_GENERAL_ACCESS = "General access opens sites that aren't on the list, so a deceptive or harmful " +
+    val WITH_GENERAL_ACCESS get() = tr("General access opens sites that aren't on the list, so a deceptive or harmful " +
         "one is more likely. Google Safe Browsing comes on with it, to warn before pages Google has reported. Untick " +
-        "to leave it off. Either way, it can be changed any time in Settings › Browser › Privacy."
+        "to leave it off. Either way, it can be changed any time in Settings › Browser › Privacy.")
 
     /** The warning shown instead of a page Safe Browsing stopped. */
     fun warning(code: Int): String {
         val what = when (code) {
-            PHISHING -> "Suspected deceptive site. Google Safe Browsing reports that this page may try to " +
-                "trick you into giving away passwords or other personal information, or into installing software."
-            MALWARE -> "This page may harm your phone. Google Safe Browsing reports that it may try to install " +
-                "malicious software that can steal or delete personal information."
-            UNWANTED -> "This page may try to install unwanted software. Google Safe Browsing reports that it " +
-                "may offer programs that make changes you didn't ask for."
-            HARMFUL -> "This page may harm your phone. Google Safe Browsing reports that it may offer " +
-                "potentially harmful apps."
-            else -> "This page may be unsafe. Google Safe Browsing reported it."
+            PHISHING -> tr("Suspected deceptive site. Google Safe Browsing reports that this page may try to " +
+                "trick you into giving away passwords or other personal information, or into installing software.")
+            MALWARE -> tr("This page may harm your phone. Google Safe Browsing reports that it may try to install " +
+                "malicious software that can steal or delete personal information.")
+            UNWANTED -> tr("This page may try to install unwanted software. Google Safe Browsing reports that it " +
+                "may offer programs that make changes you didn't ask for.")
+            HARMFUL -> tr("This page may harm your phone. Google Safe Browsing reports that it may offer " +
+                "potentially harmful apps.")
+            else -> tr("This page may be unsafe. Google Safe Browsing reported it.")
         }
-        return "$what The browser didn't open it.\n\n" +
-            "Google can't guarantee its information is complete and error-free: some safe pages are reported by " +
-            "mistake. If you're sure this one is safe, Safe Browsing can be turned off in ⋮ › Settings › " +
-            "Browser › Privacy."
+        return tr("{0} The browser didn't open it.\n\nGoogle can't guarantee its information is complete and error-free: some safe pages are reported by mistake. If you're sure this one is safe, Safe Browsing can be turned off in ⋮ › Settings › Browser › Privacy.", what)
     }
 }

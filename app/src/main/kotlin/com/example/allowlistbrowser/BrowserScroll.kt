@@ -175,7 +175,7 @@ internal class BrowserScroll(
                 val visible = pull && overscroll && dy > dp(28) && active()
                 hint.visibility = if (visible) View.VISIBLE else View.GONE
                 if (visible) {
-                    hint.text = if (dy > dp(104)) "Release to reload" else "Pull to reload"
+                    hint.text = if (dy > dp(104)) tr("Release to reload") else tr("Pull to reload")
                     hint.translationY = minOf(dy / 3, dp(64).toFloat())
                 }
             }

@@ -68,8 +68,8 @@ internal object EngineLicences {
             val text = try {
                 activity.assets.open(ASSET).bufferedReader().use { it.readText() }
             } catch (e: IOException) {
-                AlertDialog.Builder(activity).setTitle("GeckoView licences")
-                    .setMessage("The bundled notices couldn’t be opened.").setPositiveButton("Close", null).show()
+                AlertDialog.Builder(activity).setTitle(tr("GeckoView licences"))
+                    .setMessage(tr("The bundled notices couldn’t be opened.")).setPositiveButton(tr("Close"), null).show()
                 return
             }
             val parts = sectionStart.split(text)
@@ -84,8 +84,8 @@ internal object EngineLicences {
             val version = text.lineSequence().firstOrNull { it.startsWith("GeckoView ") }
             val column = column(activity)
             val body = scroll(activity, column)
-            val dialog = AlertDialog.Builder(activity).setTitle("GeckoView licences")
-                .setView(body).setPositiveButton("Close", null).create()
+            val dialog = AlertDialog.Builder(activity).setTitle(tr("GeckoView licences"))
+                .setView(body).setPositiveButton(tr("Close"), null).create()
 
             version?.let {
                 column.addView(TextView(activity).apply {
@@ -101,31 +101,31 @@ internal object EngineLicences {
                 column.action(activity, label) { read(null) }
                 if (child?.getString("name") == label) reopen = { read(child) }
             }
-            if (source.isNotEmpty()) section("Source for this build") { state ->
+            if (source.isNotEmpty()) section(tr("Source for this build")) { state ->
                 val sourceUrl = source.lineSequence().firstOrNull { it.startsWith("https://") }
-                showText(Notice("Source for this build", source), state,
+                showText(Notice(tr("Source for this build"), source), state,
                     sourceUrl?.let { url -> { dialog.dismiss(); open(url) } })
             }
-            section("Mozilla and third-party licences") { state ->
+            section(tr("Mozilla and third-party licences")) { state ->
                 val notices = mozillaIndex(mozilla)
-                if (notices.isEmpty()) showText(Notice("Mozilla and third-party licences", mozilla), state)
-                else showIndex("Mozilla and third-party licences", notices, state)
+                if (notices.isEmpty()) showText(Notice(tr("Mozilla and third-party licences"), mozilla), state)
+                else showIndex(tr("Mozilla and third-party licences"), notices, state)
             }
-            if (bundled.isNotEmpty()) section("Additional engine notices") { state ->
-                showIndex("Additional engine notices", bundled, state)
+            if (bundled.isNotEmpty()) section(tr("Additional engine notices")) { state ->
+                showIndex(tr("Additional engine notices"), bundled, state)
             }
-            if (runtime != null) section("Runtime dependency notices") { state ->
-                showText(Notice("Runtime dependency notices", runtime.substringAfter('\n').trim()), state)
+            if (runtime != null) section(tr("Runtime dependency notices")) { state ->
+                showText(Notice(tr("Runtime dependency notices"), runtime.substringAfter('\n').trim()), state)
             }
-            column.action(activity, "Download all notices (.zip)", strong = true, click = download)
+            column.action(activity, tr("Download all notices (.zip)"), strong = true, click = download)
             dialog.show()
-            track("GeckoView licences", dialog, body, saved)
+            track(tr("GeckoView licences"), dialog, body, saved)
             reopen?.invoke()
         }
 
         private fun showIndex(title: String, notices: List<Notice>, saved: Bundle?) {
             val index = AlertDialog.Builder(activity).setTitle(title)
-                .setItems(notices.map { it.title }.toTypedArray(), null).setPositiveButton("Close", null).show()
+                .setItems(notices.map { it.title }.toTypedArray(), null).setPositiveButton(tr("Close"), null).show()
             val list = index.listView
             track(title, index, list, saved)
             // Leave the index in place so Back returns to the same spot after reading a notice.
@@ -140,9 +140,9 @@ internal object EngineLicences {
             val column = column(activity)
             val body = scroll(activity, column)
             val dialog = AlertDialog.Builder(activity).setTitle(notice.title)
-                .setView(body).setPositiveButton("Close", null).create()
+                .setView(body).setPositiveButton(tr("Close"), null).create()
             openSource?.let {
-                column.action(activity, "Open exact engine source") { dialog.dismiss(); it() }
+                column.action(activity, tr("Open exact engine source")) { dialog.dismiss(); it() }
             }
             column.addView(TextView(activity).apply {
                 text = notice.text
@@ -192,7 +192,7 @@ internal object EngineLicences {
         }
         if (body.substring(0, positions.first()).isNotBlank()) return emptyList()
         val intro = overview.take(first).dropWhile { it == "Licenses" }.joinToString("\n\n")
-        return listOf(Notice("About Mozilla’s licences", intro)) + headings.mapIndexed { index, heading ->
+        return listOf(Notice(tr("About Mozilla’s licences"), intro)) + headings.mapIndexed { index, heading ->
             val from = positions[index]
             val until = positions.getOrElse(index + 1) { body.length }
             Notice(heading.trim(), body.substring(from, until).substringAfter('\n').trim())

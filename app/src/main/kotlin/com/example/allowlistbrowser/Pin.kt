@@ -67,7 +67,7 @@ data class Pin(
         fun valid(pin: String) = pin.length in 4..8 && pin.all { it in '0'..'9' }
 
         fun create(pin: String, random: SecureRandom = SecureRandom()): Pin {
-            require(valid(pin)) { "PIN must be 4 to 8 digits" }
+            require(valid(pin)) { tr("PIN must be 4 to 8 digits") }
             val salt = ByteArray(16).also { random.nextBytes(it) }
             return Pin(salt, derive(pin, salt, ITERATIONS))
         }

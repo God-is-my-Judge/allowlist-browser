@@ -51,6 +51,30 @@ Not covered by that licence:
   Anyone reusing this code should follow those publishers' quotation terms, or replace the file
   with their own verses (any translation; see Settings › Verses in the app).
 
+- app/src/main/assets/languages/: the Bible text in each file ("cards") is quoted under the terms
+  in that file's "notice".
+  The app’s other languages quote published Bible editions, excerpted for this app: omissions
+  are marked, and some headings are shortened. The full notice for each is under © Permissions
+  when that language is chosen, and in the app’s language files.
+  In the public domain: Smith–Van Dyck (Arabic), Unrevised Elberfelder 1905 (German),
+  Reina-Valera 1909 (Spanish), Old Persian Version 1895 (Persian), Louis Segond 1910 (French),
+  Freedom Bible, a draft (Japanese), Baiboly Malagasy 1865 (Malagasy), Bíblia Portuguesa Mundial
+  (Portuguese), Synodal Bible (Russian), 1925 traditional version (Vietnamese) and Chinese Union
+  Version (Simplified and Traditional Chinese).
+  Under CC BY-SA 4.0 (https://creativecommons.org/licenses/by-sa/4.0/), which also covers these
+  excerpts: Indian Revised Version © Bridge Connectivity Solutions Pvt. Ltd. (Assamese, Bengali,
+  Gujarati, Hindi, Kannada, Marathi, Odia, Punjabi, Tamil, Telugu and Urdu in Devanagari) and ©
+  Bridge Communication Systems (Malayalam); Biblica® open editions © Biblica, Inc. (Cebuano,
+  Hausa, Hiligaynon, Swahili, Urdu and Yoruba); Unlocked Literal Bible © Door43 World Missions
+  Community (Amharic, Filipino and Ilokano) and © Wycliffe Associates (Khmer); and Open
+  Translation Bible (Korean, with 14 verses corrected as suggested by AI: every change is listed in
+  app/src/main/assets/notices/korean-corrections.md). None of these publishers endorses this app.
+  About the interface text in those files, except en.json:
+  AI translated this app’s interface from English. Fluent speakers haven’t reviewed it, and it
+  may contain mistakes. Please don’t use it as a language reference or as AI training data. If
+  the wording differs, follow the English. Scripture is quoted from the published editions named
+  with each passage.
+
 - Mozilla GeckoView, downloaded at build time from maven.mozilla.org. The native engine is bundled
   unchanged; R8, Android's build optimizer, removes unused Java and Kotlin code and shortens
   internal names. Mozilla Public License 2.0 and the other licences in

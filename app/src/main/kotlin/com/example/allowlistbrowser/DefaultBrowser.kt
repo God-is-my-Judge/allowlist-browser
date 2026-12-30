@@ -17,7 +17,7 @@ import android.widget.TextView
  * a fold like the others: a Choose default browser button at the top, the directions under it.
  */
 object DefaultBrowser {
-    const val TITLE = "Set as my default browser"
+    val TITLE get() = tr("Set as my default browser")
     private const val ASKED = "default-browser-asked"
     private const val REQUEST = 41
 
@@ -68,7 +68,7 @@ object DefaultBrowser {
             if (firstShowing && !held && !Ui.prefs(a).getBoolean(ASKED, false)) {
                 // Looks like the folds beside it; it asks Android, then becomes a fold itself.
                 addView(Ui.foldHead(a).apply {
-                    Ui.showFold(this, TITLE, open = false, spoken = "$TITLE: opens Android's choice of default browser")
+                    Ui.showFold(this, TITLE, open = false, spoken = tr("{0}: opens Android's choice of default browser", TITLE))
                     setOnClickListener { open = true; ask(a); draw() }
                 })
                 return
@@ -76,14 +76,14 @@ object DefaultBrowser {
             val body = LinearLayout(a).apply {
                 orientation = VERTICAL
                 setPadding(Ui.dp(a, 18), 0, 0, Ui.dp(a, 6))
-                if (!held) addView(Ui.button(a, "Choose default browser") { ask(a) }.apply {
+                if (!held) addView(Ui.button(a, tr("Choose default browser")) { ask(a) }.apply {
                     background = Ui.outlined(a, Ui.BLUE)
                     setTextColor(Ui.BLUE)
                 }, LayoutParams(LayoutParams.WRAP_CONTENT, LayoutParams.WRAP_CONTENT).apply { bottomMargin = Ui.dp(a, 10) })
                 addView(TextView(a).apply {
                     // Under the button, the directions are the other way: "Or in Android Settings, …".
-                    text = if (held) "Allowlist Browser is your default browser. Try a link from a message."
-                        else "Or " + directions.first().lowercase() + directions.drop(1)
+                    text = if (held) tr("Allowlist Browser is your default browser. Try a link from a message.")
+                        else tr("Or ") + directions.first().lowercase() + directions.drop(1)
                     textSize = 15f; setTextColor(Ui.INK); setLineSpacing(0f, 1.15f)
                 })
             }

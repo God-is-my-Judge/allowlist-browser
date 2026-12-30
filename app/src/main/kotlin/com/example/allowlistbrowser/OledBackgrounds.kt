@@ -62,16 +62,16 @@ internal class OledBackgrounds(private val context: Context) : WebExtension.Mess
                 keyProgressIncrement = 1
                 progress = level(c) - 1
                 minimumHeight = Ui.dp(c, 48)
-                contentDescription = c.getString(R.string.oled_slider)
+                contentDescription = c.uiString(R.string.oled_slider)
             }
             fun preview(value: Int) {
                 val hex = "%02X".format(java.util.Locale.ROOT, value)
-                title.text = c.getString(R.string.oled_cutoff, hex.repeat(3))
+                title.text = c.uiString(R.string.oled_cutoff, hex.repeat(3))
                 after.cutoff = value
-                if (android.os.Build.VERSION.SDK_INT >= 30) slider.stateDescription = c.getString(R.string.oled_slider_value, value, MAX)
+                if (android.os.Build.VERSION.SDK_INT >= 30) slider.stateDescription = c.uiString(R.string.oled_slider_value, value, MAX)
             }
             box.addView(Switch(c).apply {
-                setText(R.string.oled_enable)
+                text = context.uiString(R.string.oled_enable)
                 textSize = 16f
                 setTextColor(Ui.INK)
                 minHeight = Ui.dp(c, 48)
@@ -83,7 +83,7 @@ internal class OledBackgrounds(private val context: Context) : WebExtension.Mess
             })
             box.addView(details)
             details.addView(TextView(c).apply {
-                setText(R.string.oled_explanation)
+                text = context.uiString(R.string.oled_explanation)
                 setTextColor(Ui.GREY)
                 textSize = 14f
                 setPadding(0, 0, 0, Ui.dp(c, 8))
@@ -136,11 +136,11 @@ private class OledSample(c: Context) : LinearLayout(c) {
     var cutoff = 0
         set(value) {
             field = value
-            label.setText(if (value == 0) R.string.oled_before else R.string.oled_after)
+            label.text = label.context.uiString(if (value == 0) R.string.oled_before else R.string.oled_after)
             label.setBackgroundColor(if (42 < value) Color.BLACK else Color.rgb(42, 42, 42))
             ramp.invalidate()
-            contentDescription = if (value == 0) context.getString(R.string.oled_before_description)
-                else context.getString(R.string.oled_after_description, value)
+            contentDescription = if (value == 0) context.uiString(R.string.oled_before_description)
+                else context.uiString(R.string.oled_after_description, value)
         }
 
     init {

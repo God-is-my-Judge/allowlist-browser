@@ -13,6 +13,8 @@ internal class OpenPageAccess(private val current: () -> Policy) {
         current().allowsFrame(url, top) && saved?.allowsFrame(url, top) != false
     fun allowsPart(url: String, top: String?) =
         current().allowsPart(url, top) && saved?.allowsPart(url, top) != false
+    fun allowsProtectedVideo(url: String) =
+        current().allowsProtectedVideo(url) && saved?.allowsProtectedVideo(url) != false
     fun allowsDownload(url: String) =
         current().allowsDownload(url) && saved?.allowsDownload(url) != false
 }

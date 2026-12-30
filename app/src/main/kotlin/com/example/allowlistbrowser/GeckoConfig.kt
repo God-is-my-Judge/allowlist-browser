@@ -24,8 +24,9 @@ object GeckoConfig {
         pause: GeneralAccessPause = GeneralAccessPause.None,
         siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
         clock: ProxyTime? = ProxyTime.current(),
+        temporaryHosts: Map<Instant, List<Allowlist.Entry>> = emptyMap(),
     ): String {
-        if (hosts == null && blocked.isEmpty() && timedBlocks.isEmpty() && timedAllows.isEmpty() && siteBlockUntil.isEmpty()) {
+        if (hosts == null && blocked.isEmpty() && timedBlocks.isEmpty() && timedAllows.isEmpty() && siteBlockUntil.isEmpty() && temporaryHosts.isEmpty()) {
             return "function FindProxyForURL(u,h){return 'DIRECT';}"
         }
         if (clock == null) {
@@ -39,7 +40,7 @@ object GeckoConfig {
         return buildString {
             append("function FindProxyForURL(u,h){h=String(h).toLowerCase();if(h.slice(-1)==='.')h=h.slice(0,-1);")
             append(hostChecks(blocked, REFUSE))
-            if (generalAccess != null || timedBlocks.isNotEmpty() || timedAllows.isNotEmpty() || siteBlockUntil.isNotEmpty()) {
+            if (generalAccess != null || timedBlocks.isNotEmpty() || timedAllows.isNotEmpty() || siteBlockUntil.isNotEmpty() || temporaryHosts.isNotEmpty()) {
                 append(clock.script())
             }
             for ((end, entries) in siteBlockUntil.entries.groupBy({ it.value }, { it.key })) {
@@ -47,6 +48,11 @@ object GeckoConfig {
             }
             for ((group, entries) in timedBlocks) append("if(${hours(group)}){${hostChecks(entries, REFUSE)}}")
             for ((group, entries) in timedAllows) append("if(!(${grant(group)})){${hostChecks(entries, REFUSE)}}")
+            // Only connect while this grant is live. The page guard checks paths.
+            // Test all denials above, then fall through to independent permissions below.
+            for ((end, entries) in temporaryHosts) {
+                append("if(t.getTime()<${end.toEpochMilli()}){${hostChecks(entries, "DIRECT")}}")
+            }
             if (generalAccess != null) {
                 val hours = grant(generalAccess)
                 when (pause) {
@@ -92,9 +98,10 @@ object GeckoConfig {
         pause: GeneralAccessPause = GeneralAccessPause.None,
         siteBlockUntil: Map<Allowlist.Entry, Instant> = emptyMap(),
         clock: ProxyTime? = ProxyTime.current(),
+        temporaryHosts: Map<Instant, List<Allowlist.Entry>> = emptyMap(),
     ): String {
         val connect = if (safeBrowsing && hosts != null) hosts + Allowlist.Entry(SafeBrowsing.HOST) else hosts
-        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows, pause, siteBlockUntil, clock)
+        val script = pac(connect, blocked, generalAccess, timedBlocks, timedAllows, pause, siteBlockUntil, clock, temporaryHosts)
         val pacUrl = "data:application/x-ns-proxy-autoconfig," + percentEncode(script)
         val prefs = linkedMapOf<String, Any>(
             // the proxy script above; never "try directly" when the dead proxy fails

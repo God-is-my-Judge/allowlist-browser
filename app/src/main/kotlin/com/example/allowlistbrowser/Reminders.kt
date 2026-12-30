@@ -24,14 +24,15 @@ object Reminders {
         val previewFrom: String = "",
         val previewText: String? = null,
         val scriptureLast: Boolean = false,
+        val offerLanguage: Boolean = false,
     )
 
     private const val SPIRIT = "Galatians 5:16-17,19-24"
     private const val NEAR = "James 4:4, 6-8, 10, 12"
     private const val PLANS = "James 4:13-17"
-    private const val GRAPHENE = "If you use GrapheneOS"
-    private const val STOCK = "On a stock Android phone"
-    private const val ENGINE = "About the engine"
+    private val GRAPHENE get() = tr("If you use GrapheneOS")
+    private val STOCK get() = tr("On a stock Android phone")
+    private val ENGINE get() = tr("About the engine")
 
     /** [text] with each *word or phrase* in italics. */
     fun emphasis(text: String): CharSequence = android.text.SpannableStringBuilder().apply {
@@ -47,48 +48,34 @@ object Reminders {
     }
 
     /** Why there's a wait, its first sentence in bold; [more] is added after. */
-    const val RESET_TITLE = "Restoring your sites"
-    const val RESET_HELP = "The browser couldn’t verify its saved setup. For 48 hours, only the starting sites are available. " +
-        "You and your trusted partner can prepare your list now."
+    val RESET_TITLE get() = tr("Restoring your sites")
+    val RESET_HELP get() = tr("The browser couldn’t verify its saved setup. For 48 hours, only the starting sites are available. " +
+        "You and your trusted partner can prepare your list now.")
 
     fun wait(more: String = "", afterReset: Boolean = false): CharSequence {
-        if (afterReset) return "The wait gives you and your trusted partner time to review your choices together."
+        if (afterReset) return tr("The wait gives you and your trusted partner time to review your choices together.")
         if (!BuildConfig.WAIT_ON_FRESH_INSTALL)
-            return "This installation started its 48-hour wait in an earlier version. Its original deadline still applies. " +
-                "New public installations use the starting list immediately."
-        val first = "After installing, nothing but the starting list opens until the phone has been on for ${Waiting.HOURS} hours."
+            return tr("This installation started its 48-hour wait in an earlier version. Its original deadline still applies. " +
+                "New public installations use the starting list immediately.")
+        val first = tr("After installing, nothing but the starting list opens until the phone has been on for {0} hours.", Waiting.HOURS)
         return android.text.SpannableStringBuilder(first).apply {
             setSpan(android.text.style.StyleSpan(android.graphics.Typeface.BOLD), 0, first.length, 0)
-            append(" The starting list is built in: Bible sites, their publishers' readers and a worship album, ")
-            append("shown on the new-tab page. So removing and reinstalling the browser to get around the list costs ")
-            append("two full days. ")
-            append("After that, changes in Settings take effect right away. Updating has no outage: a new ")
-            append("version installs over the old one and keeps the list open.")
+            append(tr(" The starting list is built in: Bible sites, their publishers' readers and a worship album, "))
+            append(tr("shown on the new-tab page. So removing and reinstalling the browser to get around the list costs "))
+            append(tr("two full days. "))
+            append(tr("After that, changes in Settings take effect right away. Updating has no outage: a new "))
+            append(tr("version installs over the old one and keeps the list open."))
             if (more.isNotEmpty()) append("\n\n").append(more)
         }
     }
 
-    const val LONGER_SHORT = "It may take a bit longer, because only the hours the phone is on count. " +
-        "Before turning the phone off or restarting it, open this browser for a moment so the time so far is counted."
-    val LONGER = "The ${Waiting.HOURS} hours are counted with the phone's own time-since-start, which nothing on the " +
-        "phone can change, so changing the date or time doesn't shorten them. The browser adds up that time when " +
-        "it's opened, and about once an hour in the background. Some time can't be counted, and then the wait runs " +
-        "longer, never shorter:\n\n" +
-        "• While the phone is off.\n" +
-        "• When the phone restarts: the time since the last count, usually under an hour. GrapheneOS restarts a " +
-        "locked phone on its own after a while, so this can add up.\n" +
-        "• If this user's session was ended, or Android held back the hourly count to save battery (some phone " +
-        "makers do this a lot), a restart loses the time since the browser last ran.\n\n" +
-        "Opening this browser for a moment before turning the phone off or restarting it counts the time up to " +
-        "then, so none is lost. Setting this app's battery use to Unrestricted (App info › Battery) helps the " +
-        "hourly count run on time."
+    val LONGER_SHORT get() = tr("It may take a bit longer, because only the hours the phone is on count. " +
+        "Before turning the phone off or restarting it, open this browser for a moment so the time so far is counted.")
+    val LONGER get() = tr("The {0} hours are counted with the phone's own time-since-start, which nothing on the phone can change, so changing the date or time doesn't shorten them. The browser adds up that time when it's opened, and about once an hour in the background. Some time can't be counted, and then the wait runs longer, never shorter:\n\n• While the phone is off.\n• When the phone restarts: the time since the last count, usually under an hour. GrapheneOS restarts a locked phone on its own after a while, so this can add up.\n• If this user's session was ended, or Android held back the hourly count to save battery (some phone makers do this a lot), a restart loses the time since the browser last ran.\n\nOpening this browser for a moment before turning the phone off or restarting it counts the time up to then, so none is lost. Setting this app's battery use to Unrestricted (App info › Battery) helps the hourly count run on time.", Waiting.HOURS)
 
     private fun personalTiming(): Pair<String, String> {
-        return "All* sites are blocked the first ${Waiting.HOURS} hours" to
-            "*During the wait, only the built-in Bible sites and worship album open. You can set up your " +
-            "Allowlist while you wait, and you’ll be notified when you open the app after the ${Waiting.HOURS} " +
-            "hours are up. The wait counts ${Waiting.HOURS} hours during which the phone is on, beginning when " +
-            "you first open the browser. Removing and reinstalling the app restarts the full ${Waiting.HOURS} hours."
+        return tr("All* sites are blocked the first {0} hours", Waiting.HOURS) to
+            tr("*During the wait, only the built-in Bible sites and worship album open. You can set up your Allowlist while you wait, and you’ll be notified when you open the app after the {0} hours are up. The wait counts {1} hours during which the phone is on, beginning when you first open the browser. Removing and reinstalling the app restarts the full {2} hours.", Waiting.HOURS, Waiting.HOURS, Waiting.HOURS)
     }
 
     private const val FREEDOM = "Galatians 3:2-3; 5:1, 4, 13-14"
@@ -113,52 +100,49 @@ object Reminders {
         PLANS to "James 4:15",
     )
 
-    private fun philosophy(personal: Boolean) = Box("Guard your eyes",
-            "What if you could choose not to be pressed into the mold of the world wide web? We all become like " +
-                "what we behold. Let's not harden our hearts. What if we choose *beforehand* what we allow ourselves " +
-                (if (personal) "to see, what distractions to eliminate, and temptations to flee?"
-                else "to see, what temptations to flee, and what distractions to eliminate?"),
-            "All are welcome here – to simplify phones, with verses along the way. For believers, we belong to Jesus, " +
-                "look to him, and are rescued by him. Will we ask God to be our life where we are powerless?\n\n" +
-                "Choose the sites you need with your trusted partner. Ask them to set and keep the PIN in " +
-                "Settings › Admin.", if (personal) SPIRIT else FREEDOM,
-            "Tell your trusted partner you’ve installed this browser. Tap OK when you’ve told them.",
-            previewText = if (personal) null else FREEDOM_PREVIEW, scriptureLast = !personal)
+    private fun philosophy(personal: Boolean): Box {
+        val lead = if (personal) "What if you could choose not to be pressed into the mold of the world wide web? We all become like what we behold. Let's not harden our hearts. What if we choose *beforehand* what we allow ourselves to see, what distractions to eliminate, and temptations to flee?"
+            else "What if you could choose not to be pressed into the mold of the world wide web? We all become like what we behold. Let's not harden our hearts. What if we choose *beforehand* what we allow ourselves to see, what temptations to flee, and what distractions to eliminate?"
+        return Box(tr("Guard your eyes"), tr(lead),
+            tr("All are welcome here – to simplify phones, with verses along the way. For believers, we belong to Jesus, look to him, and are rescued by him. Will we ask God to be our life where we are powerless?\n\nChoose the sites you need with your trusted partner. Ask them to set and keep the PIN in Settings › Admin."), if (personal) SPIRIT else FREEDOM,
+            tr("Tell your trusted partner you’ve installed this browser. Tap OK when you’ve told them."),
+            previewText = if (personal) null else FREEDOM_PREVIEW, scriptureLast = !personal, offerLanguage = true)
+    }
 
-    private fun everyday(withWait: Boolean, afterReset: Boolean) = Box("Set up your everyday browser",
-        "Make Allowlist Browser your default browser for everyday links.",
-        "Choose sites for work, study or daily life with your trusted partner. In Allowlist only, just approved sites and pages open. " +
-            "During general access hours, other sites can open too. Your Block list and each site’s own hours will still apply.",
-        NEAR, "This browser can only limit itself. Without added controls for the whole phone, keeping the boundary is up to you.",
+    private fun everyday(withWait: Boolean, afterReset: Boolean) = Box(tr("Set up your everyday browser"),
+        tr("Make Allowlist Browser your default browser for everyday links."),
+        tr("Choose sites for work, study or daily life with your trusted partner. In Allowlist only, just approved sites and pages open. " +
+            "During general access hours, other sites can open too. Your Block list and each site’s own hours will still apply."),
+        NEAR, tr("This browser can only limit itself. Without added controls for the whole phone, keeping the boundary is up to you."),
         buildList {
-            add(DefaultBrowser.TITLE to "In Android Settings, open Apps › Default apps › Browser app and choose Allowlist Browser. Try a link from a message.")
-            add("Limit the whole phone (recommended)" to "Recommended when you want your list to hold, not only to help you focus. " +
+            add(DefaultBrowser.TITLE to tr("In Android Settings, open Apps › Default apps › Browser app and choose Allowlist Browser. Try a link from a message."))
+            add(tr("Limit the whole phone (recommended)") to tr("Recommended when you want your list to hold, not only to help you focus. " +
                 "A trusted partner can manage which apps are available on a fully managed Android phone " +
                 "or in a separately configured GrapheneOS user. A managed network can limit sites on that network. " +
-                "Test the coverage together on the connections you use.")
+                "Test the coverage together on the connections you use."))
             if (afterReset) add(RESET_TITLE to RESET_HELP)
-            else if (withWait) add("Your existing wait" to "Your earlier countdown keeps its original deadline. You can prepare your list together now.")
+            else if (withWait) add(tr("Your existing wait") to tr("Your earlier countdown keeps its original deadline. You can prepare your list together now."))
         }, scriptureLast = true)
 
     fun install(withWait: Boolean, afterReset: Boolean = false, personal: Boolean = BuildConfig.WAIT_ON_FRESH_INSTALL) =
         listOf(philosophy(personal), if (personal) personalEveryday(withWait) else everyday(withWait, afterReset))
 
     private fun personalEveryday(withWait: Boolean) =
-        Box("Set up your everyday browser",
-            "This browser can only limit itself. Any other app that can open a website is a way around your list.",
-            "On Android as most phones ship it, Chrome and the Play Store are part of the system. You can disable " +
+        Box(tr("Set up your everyday browser"),
+            tr("This browser can only limit itself. Any other app that can open a website is a way around your list."),
+            tr("On Android as most phones ship it, Chrome and the Play Store are part of the system. You can disable " +
                 "them, but anyone using that phone can switch them back on in a few taps, and nothing in Settings " +
                 "prevents it. So on a stock phone your list is a boundary you keep because you want to, not one " +
                 "your trusted partner can hold for you.\n\n" +
                 "For a list that holds, the phone’s main profile has to control what your everyday profile may " +
-                "install. " + if (withWait) "That’s a property of the operating system, not of any browser. GrapheneOS has it."
-                else "On a managed phone, also check who can erase this browser’s PIN and list.",
-            NEAR, if (withWait) "Decide together which of the two you’re setting up. Then test it: open a link from a message, " +
-                "and one from each app you keep." else
-                "Try a site you chose and an off-list site together. Then try a link from a message or an app you keep.",
+                "install. ") + if (withWait) tr("That’s a property of the operating system, not of any browser. GrapheneOS has it.")
+                else tr("On a managed phone, also check who can erase this browser’s PIN and list."),
+            NEAR, if (withWait) tr("Decide together which of the two you’re setting up. Then test it: open a link from a message, " +
+                "and one from each app you keep.") else
+                tr("Try a site you chose and an off-list site together. Then try a link from a message or an app you keep."),
             listOf(personalTiming(),
                 GRAPHENE to
-                    "Your trusted partner does all of this from the Owner profile.\n\n" +
+                    tr("Your trusted partner does all of this from the Owner profile.\n\n" +
                     "1. Create your everyday user, and keep the Owner unlock code.\n" +
                     "2. From Owner, use Install available apps to put Allowlist Browser and anything else you need " +
                     "into that user.\n" +
@@ -167,9 +151,9 @@ object Reminders {
                     "pages shown inside other apps stop working.\n" +
                     "4. In Owner, turn off app installation for that user.\n\n" +
                     "There’s no Play Store in a GrapheneOS profile unless someone installs one, so after step 4 " +
-                    "there’s no way to add a browser back without Owner.",
+                    "there’s no way to add a browser back without Owner."),
                 STOCK to
-                    "You can still make the easy paths harder, and for many people that’s enough.\n\n" +
+                    tr("You can still make the easy paths harder, and for many people that’s enough.\n\n" +
                     "1. Go to Settings › System › Multiple users and add an everyday user. Your trusted partner " +
                     "keeps the Owner unlock code. Keep Guest and other unrestricted users out of reach.\n" +
                     "2. In the everyday user, make Allowlist Browser the default browser. Remove other browsers or " +
@@ -183,16 +167,16 @@ object Reminders {
                     "What you can’t do is make it stick: disabling an app is a preference, not a restriction, and " +
                     "the user it belongs to can switch it back on. Treat it as an agreement the phone helps you " +
                     "keep. Removing those apps outright takes a computer; the project’s README has the steps. " +
-                    "Keep a way for your trusted partner to install updates.",
+                    "Keep a way for your trusted partner to install updates."),
                 ENGINE to
-                    "Allowlist Browser shows pages with GeckoView, the browser engine Mozilla builds for Android " +
+                    tr("Allowlist Browser shows pages with GeckoView, the browser engine Mozilla builds for Android " +
                     "and uses in Firefox. It’s Mozilla’s own build, with unused code left out to make the app " +
                     "smaller. The licence notices, and the source for the " +
                     "exact engine build in this app, are under Settings › About and licences › Engine " +
-                    "licences. This app isn’t made by Mozilla and isn’t affiliated with it."),
-            detailLink = "If you use GrapheneOS, tap here." to GRAPHENE)
+                    "licences. This app isn’t made by Mozilla and isn’t affiliated with it.")),
+            detailLink = tr("If you use GrapheneOS, tap here.") to GRAPHENE)
 
-    enum class Reading(val key: String, val moment: String, val box: Box) {
+    enum class Reading(val key: String, private val whenShown: String, private val original: Box) {
         GENERAL("general-access-reading", "When scheduled general access is first enabled",
             Box("During general access", "Other sites can open during the hours you chose.",
                 "Your Block list, site hours and daily limits still apply. Outside general access hours, only your Allowlist opens.",
@@ -205,18 +189,22 @@ object Reminders {
                 PLANS, "Changing a group updates it everywhere you use it.",
                 previewFrom = "Instead you should say,", scriptureLast = true));
 
+        val moment get() = tr(whenShown)
+        val box get() = original.copy(title = tr(original.title), lead = tr(original.lead),
+            more = tr(original.more), closing = tr(original.closing))
+
         fun applies(list: Settings) = when (this) {
             GENERAL -> list.generalAccessGroup != null
             GROUP -> list.timeGroups.isNotEmpty()
         }
     }
 
-    private const val TALK = "Set a time this week to talk together, and perhaps pray, about what has your attention."
+    private val TALK get() = tr("Set a time this week to talk together, and perhaps pray, about what has your attention.")
 
-    private val walkInTheLight = Box("Walk in the light", "If you stumble, please tell the truth the same day.",
-        "Draw near to God. Jesus gave himself for you. Bring the struggle to someone who will listen, " +
-            "perhaps pray with you, and help you take the next faithful step.", NEAR,
-        "Ask each other, “When was it hard to turn away? How can I help, or pray for you?”")
+    private val walkInTheLight get() = Box(tr("Walk in the light"), tr("If you stumble, please tell the truth the same day."),
+        tr("Draw near to God. Jesus gave himself for you. Bring the struggle to someone who will listen, " +
+            "perhaps pray with you, and help you take the next faithful step."), NEAR,
+        tr("Ask each other, “When was it hard to turn away? How can I help, or pray for you?”"))
 
     /** [g]'s windows as Settings shows them, in the phone's language and clock style. */
     fun hoursLabel(c: Context, g: TimeGroup): String = g.windows.joinToString("; ") {
@@ -224,22 +212,22 @@ object Reminders {
     }
 
     /** On the general access screen when Safe Browsing comes on with it (builds that include it). */
-    const val SAFE_BROWSING_ON = "Google Safe Browsing is on with general access, to warn before pages Google has " +
-        "reported as deceptive or harmful. It can be changed in Settings › Browser › Privacy."
+    val SAFE_BROWSING_ON get() = tr("Google Safe Browsing is on with general access, to warn before pages Google has " +
+        "reported as deceptive or harmful. It can be changed in Settings › Browser › Privacy.")
 
     /** Ticked by the trusted partner before general access is set, and when the list opens with it set. */
-    const val GENERAL_ACCESS_CONFIRM =
-        "Trusted partner: I understand that during general access this browser doesn’t block most sites."
+    val GENERAL_ACCESS_CONFIRM get() =
+        tr("Trusted partner: I understand that during general access this browser doesn’t block most sites.")
 
     /** What general access lets open, for the trusted partner to acknowledge. [list] decides whether anything is blocked. */
     fun generalAccessWarning(list: Settings): String {
         val nothingBlocked = list.blockedSites.isEmpty() && list.blockedPages.isEmpty()
-        return "During general access hours, other sites can open. Active blocks, site hours and daily limits still apply." +
+        return tr("During general access hours, other sites can open. Active blocks, site hours and daily limits still apply.") +
             (list.group(list.generalAccessGroup)?.activeLimit?.let {
-                " Off-list browsing and assigned sites share ${it.minutes} minutes a day."
+                tr(" Off-list browsing and assigned sites share {0} minutes a day.", it.minutes)
             } ?: "") +
-            (if (nothingBlocked) " The Block list is empty. Sites with their own hours still follow them." else "") +
-            "\n\nOutside those hours, and while general access is paused, only the allowlist opens."
+            (if (nothingBlocked) tr(" The Block list is empty. Sites with their own hours still follow them.") else "") +
+            tr("\n\nOutside those hours, and while general access is paused, only the allowlist opens.")
     }
 
     /**
@@ -248,8 +236,8 @@ object Reminders {
      * nothing is blocked; the general access screen then says that every site can open in its hours.
      */
     internal fun tryClosedSite(list: Settings): String = when {
-        list.generalAccessGroup == null -> " Try an off-list site too."
-        list.blockedSites.isNotEmpty() || list.blockedPages.isNotEmpty() -> " Try a site on your Block list too."
+        list.generalAccessGroup == null -> tr(" Try an off-list site too.")
+        list.blockedSites.isNotEmpty() || list.blockedPages.isNotEmpty() -> tr(" Try a site on your Block list too.")
         else -> ""
     }
 
@@ -262,21 +250,19 @@ object Reminders {
     fun open(list: Settings, safeBrowsing: Boolean = false, afterWait: Boolean = true, hours: (TimeGroup) -> String = { "" }): List<Box> {
         val starting = list.usesStartingSites()
         val general = list.group(list.generalAccessGroup)
-        val first = if (starting) Box(if (afterWait) "The ${Waiting.HOURS} hours are up" else "Try your list together",
-            if (afterWait) "Your list is still the starting list." else "Your list uses the starting sites.",
-            (if (general != null) "Outside general access hours, only" else "Only") +
-                " the built-in Bible sites and the worship album open. Set up your list with your trusted partner in " +
-                "Settings › Allowlist, or import a copy via Backup on that screen.", SPIRIT, TALK)
-        else Box(if (afterWait) "Your list is open" else "Try your list together",
-            if (afterWait) "The ${Waiting.HOURS} hours are up. Your chosen sites are ready." else "Your chosen sites are ready.",
-            "On your list: ${ListFile.summary(list)}.\n\n" +
-                "Open a site you agreed on together.${tryClosedSite(list)} When a new page would help, use " +
-                "Ask for a site so your trusted partner can review it in Admin › Requests.", SPIRIT, TALK)
+        val first = if (starting) Box(if (afterWait) tr("The {0} hours are up", Waiting.HOURS) else tr("Try your list together"),
+            if (afterWait) tr("Your list is still the starting list.") else tr("Your list uses the starting sites."),
+            (if (general != null) tr("Outside general access hours, only") else tr("Only")) +
+                tr(" the built-in Bible sites and the worship album open. Set up your list with your trusted partner in ") +
+                tr("Settings › Allowlist, or import a copy via Backup on that screen."), SPIRIT, TALK)
+        else Box(if (afterWait) tr("Your list is open") else tr("Try your list together"),
+            if (afterWait) tr("The {0} hours are up. Your chosen sites are ready.", Waiting.HOURS) else tr("Your chosen sites are ready."),
+            tr("On your list: {0}.\n\nOpen a site you agreed on together.{1} When a new page would help, use Ask for a site so your trusted partner can review it in Admin › Requests.", ListFile.summary(list), tryClosedSite(list)), SPIRIT, TALK)
         val warning = general?.let { g ->
             val schedule = hours(g).takeIf { it.isNotBlank() }?.let { " ($it)" }.orEmpty()
-            Box("General access is set", "Most sites can open during “${g.name}”$schedule.",
+            Box(tr("General access is set"), tr("Most sites can open during “{0}”{1}.", g.name, schedule),
                 generalAccessWarning(list) + (if (safeBrowsing) "\n\n$SAFE_BROWSING_ON" else ""), "",
-                "For a firm list, choose Allowlist only in Settings › Admin › Browser mode.",
+                tr("For a firm list, choose Allowlist only in Settings › Admin › Browser mode."),
                 confirm = GENERAL_ACCESS_CONFIRM)
         }
         return listOfNotNull(first, warning, walkInTheLight)
@@ -288,11 +274,17 @@ object Reminders {
         val b = boxes.first()
         val tick = b.confirm?.let { confirmBox(a, it) }
         val dialog = AlertDialog.Builder(a)
+            .apply {
+                if (b.offerLanguage) {
+                    setNeutralButton("◎ " + tr("Language"), null)
+                }
+            }
             .setTitle(b.title)
             .setView(content(a, b, open, confirm = tick, firstShowing = true))
             .setCancelable(false)
-            .setPositiveButton("OK") { _, _ -> show(a, boxes.drop(1), open, done) }
+            .setPositiveButton(tr("OK")) { _, _ -> show(a, boxes.drop(1), open, done) }
             .show()
+        dialog.getButton(AlertDialog.BUTTON_NEUTRAL)?.setOnClickListener { Languages.choose(a) }
         tick?.let { gate(dialog, it) }
         return dialog
     }
@@ -319,26 +311,26 @@ object Reminders {
         a: Activity, list: Settings, link: (String) -> Unit, withWait: Boolean, afterReset: Boolean = false, safeBrowsing: Boolean = false,
         hours: (TimeGroup) -> String = { "" },
     ) {
-        val opening = install(withWait, afterReset).map { it to "When the browser is first opened" }
+        val opening = install(withWait, afterReset).map { it to tr("When the browser is first opened") }
         val pages = if (BuildConfig.WAIT_ON_FRESH_INSTALL)
-            opening + open(list, safeBrowsing, withWait, hours).map { it to "When the first ${Waiting.HOURS} hours are up" }
+            opening + open(list, safeBrowsing, withWait, hours).map { it to tr("When the first {0} hours are up", Waiting.HOURS) }
         else opening + Reading.entries.map { it.box to it.moment }
         val holder = android.widget.FrameLayout(a)
         val dialog = AlertDialog.Builder(a)
             .setTitle(pages[0].first.title)
             .setView(holder)
-            .setNeutralButton("Close", null)
-            .setNegativeButton("‹ Back", null)
-            .setPositiveButton("Next ›", null)
+            .setNeutralButton(tr("Close"), null)
+            .setNegativeButton(tr("‹ Back"), null)
+            .setPositiveButton(tr("Next ›"), null)
             .create()
         var at = 0
         fun draw() {
             val (b, moment) = pages[at]
             dialog.setTitle(b.title)
             holder.removeAllViews()
-            holder.addView(content(a, b, link, "${at + 1} of ${pages.size} · $moment"))
+            holder.addView(content(a, b, link, tr("{0} of {1} · {2}", at + 1, pages.size, moment)))
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).isEnabled = at > 0
-            dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = if (at == pages.lastIndex) "Done" else "Next ›"
+            dialog.getButton(AlertDialog.BUTTON_POSITIVE).text = if (at == pages.lastIndex) tr("Done") else tr("Next ›")
         }
         dialog.setOnShowListener {
             dialog.getButton(AlertDialog.BUTTON_NEGATIVE).setOnClickListener { if (at > 0) { at--; draw() } }
@@ -391,11 +383,21 @@ object Reminders {
             if (b.scriptureLast) { closing(); folds.values.forEach { addView(it) } }
             val builtIn = a.builtInVerses().flatMap { it.verses }
             val verses = if (b.scriptureLast) builtIn else a.verses()
-            val verse = verses.firstOrNull { it.ref == b.verseRef }
+            // All published decks share the same order. Two James cards share a reference
+            // in Arabic, so the position distinguishes them without comparing translated text.
+            val local = when (b.verseRef) {
+                FREEDOM -> Languages.card(16)
+                SPIRIT -> Languages.card(17)
+                NEAR -> Languages.card(23)
+                PLANS -> Languages.card(24)
+                else -> null
+            }
+            val verse = if (local != null && local in verses) local else verses.firstOrNull { it.ref == b.verseRef }
+
             verse?.let { v ->
                 // A verse file of one's own may word the card differently: then the whole reference.
-                val quoted = QUOTED[b.verseRef]?.takeIf { builtIn.any { it.ref == v.ref && it.text == v.text } }
-                addView(Ui.verse(a, v, previewFrom = previewFrom(b), notice = open, onLink = open, excerpt = b.previewText,
+                val quoted = QUOTED[b.verseRef]?.takeIf { v.heading == null && builtIn.any { it.ref == v.ref && it.text == v.text } }
+                addView(Ui.verse(a, v, previewFrom = previewFrom(b), notice = open, onLink = open, excerpt = v.heading ?: b.previewText?.takeIf { quoted != null },
                     quotedRef = quoted).apply { setPadding(0, Ui.dp(a, 10), 0, 0) })
             }
             if (!b.scriptureLast) { folds.values.forEach { addView(it) }; closing() }
@@ -407,16 +409,23 @@ object Reminders {
 }
 
 private var verseCache: List<Verse>? = null
+private var verseLanguage = ""
 
 /** The verses shown: the person's own file (Settings › Verses) if one is loaded, else the built-in ones. */
-fun Context.verses(): List<Verse> = verseCache ?: Verses.takeTurns((ownVerses() ?: builtInVerses()).map { it.verses })
-    .also { verseCache = it }
+fun Context.verses(): List<Verse> {
+    if (verseLanguage != Languages.tag) {
+        verseLanguage = Languages.tag
+        verseCache = null
+    }
+    return verseCache ?: Verses.takeTurns((ownVerses() ?: builtInVerses()).map { it.verses })
+        .also { verseCache = it }
+}
 
 /**
  * The built-in verses: one combined file (assets/verses/verses.md) with the CSB and LSB cards,
  * each translation with its notice, in the same format as Settings › Verses saves and loads.
  */
-fun Context.builtInVerses(): List<Verses.Section> = try {
+fun Context.builtInVerses(): List<Verses.Section> = Languages.section?.let { listOf(it) } ?: try {
     Verses.parseMarkdown(assets.open("verses/verses.md").bufferedReader().readText())
 } catch (e: java.io.IOException) { emptyList() }
 
@@ -439,10 +448,12 @@ internal const val DAILY_VERSE = "daily-verse"
 // A list update can move an entry. Never pin the verse that happens to take its old place.
 private val Verse.key get() = "$translation\n$ref\n${text.hashCode()}"
 
-internal fun Context.isPinned(v: Verse) = Ui.prefs(this).getString("verse-pin", null) == v.key
+// A language change is reversible. Keep the original English and imported pin keys intact.
+private val Verse.pinKey get() = if (heading == null) "verse-pin" else "verse-pin-$translation"
+internal fun Context.isPinned(v: Verse) = Ui.prefs(this).getString(v.pinKey, null) == v.key
 
 internal fun Context.pinPassage(v: Verse, pin: Boolean) {
-    Ui.prefs(this).edit().putString("verse-pin", if (pin) v.key else null).apply()
+    Ui.prefs(this).edit().putString(v.pinKey, if (pin) v.key else null).apply()
 }
 
 /** New tabs alone use this rotation. A pin wins over the local day, then each tab keeps its own passage. */
@@ -450,9 +461,10 @@ internal fun Context.startVerse(previous: Verse?): Verse? {
     val all = verses()
     if (all.isEmpty()) return null
     val prefs = Ui.prefs(this)
-    prefs.getString("verse-pin", null)?.let { key ->
+    val pinKey = all.first().pinKey
+    prefs.getString(pinKey, null)?.let { key ->
         all.firstOrNull { it.key == key }?.let { return it }
-        prefs.edit().remove("verse-pin").apply()
+        prefs.edit().remove(pinKey).apply()
     }
     val daily = prefs.getBoolean(DAILY_VERSE, false)
     val today = java.time.LocalDate.now().toEpochDay()

@@ -1,9 +1,11 @@
-/* Keep the video, captions and gesture surface in place. Hidden actions must not catch taps. */
+/* The mobile overlay also contains the title, creator and avatar. Hide only the controls
+   inside it. Leave the metadata, video, captions and gesture surface in place. */
 html[data-allowlist-quiet-short] :is(
   ytm-app #header-bar,
   ytm-mobile-topbar-renderer,
   ytm-app yt-top-bar-view-model,
-  shorts-video ytm-reel-player-overlay-renderer,
+  shorts-video ytm-reel-player-overlay-renderer reel-action-bar-view-model,
+  shorts-video ytm-reel-player-overlay-renderer .reel-player-overlay-actions,
   shorts-video yt-mweb-shorts-player-controls,
   shorts-video #sticker-layer,
   ytd-shorts .player-controls,
@@ -16,4 +18,11 @@ html[data-allowlist-quiet-short] :is(
   ytd-app ytd-mini-guide-renderer
 ) {
   display: none !important;
+}
+
+/* As Gecko retracts the address bar, the carousel grows to the dynamic viewport but the
+   last line can be clipped at the old bottom edge. Keep the metadata in the smaller view.
+   This adds no space when both viewports agree or the bar stays on screen. */
+html[data-allowlist-quiet-short] shorts-video yt-reel-metapanel-view-model {
+  margin-bottom: max(0px, 100dvh - 100svh) !important;
 }

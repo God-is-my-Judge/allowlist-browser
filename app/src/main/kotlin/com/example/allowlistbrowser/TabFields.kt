@@ -1,8 +1,10 @@
 package com.example.allowlistbrowser
 
 /** A title or address hit qualifies the tab, but is never counted as a match inside the document. */
-internal enum class TabFields(val label: String) {
+internal enum class TabFields(private val originalLabel: String) {
     TITLE("Title"), ADDRESS("Address"), BOTH("Title and address");
+
+    val label get() = tr(originalLabel)
 
     companion object {
         /** Called on the same worker as page pattern matches. FindPattern has mutable matching state. */

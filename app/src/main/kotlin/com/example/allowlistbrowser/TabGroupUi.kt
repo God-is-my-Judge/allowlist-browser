@@ -54,10 +54,10 @@ internal class TabGroupUi<T : Any>(
         if (groups.groups.isEmpty()) return
         fun chip(group: TabGroups.Group<T>?) {
             val active = group === groups.active
-            val name = group?.name ?: "All"
+            val name = group?.name ?: tr("All")
             val total = group?.members?.size ?: count
             val button = Ui.button(activity, "$name  $total") { select(group) }.apply {
-                contentDescription = "$name, $total " + if (total == 1) "tab" else "tabs"
+                contentDescription = "$name, $total " + if (total == 1) tr("tab") else tr("tabs")
                 textSize = 14f
                 minimumWidth = dp(48)
                 minWidth = dp(48)
@@ -66,7 +66,7 @@ internal class TabGroupUi<T : Any>(
                     setCompoundDrawablesRelative(dot(group.color), null, null, null)
                     compoundDrawablePadding = dp(7)
                     setOnLongClickListener { edit(group, null) {}; true }
-                    tooltipText = "Hold to edit $name"
+                    tooltipText = tr("Hold to edit {0}", name)
                 }
                 if (active) {
                     setTextColor(Ui.BLUE)
@@ -87,7 +87,7 @@ internal class TabGroupUi<T : Any>(
     /** Dots name the memberships to accessibility services, even when the row shows one color twice. */
     fun badge(tab: T, title: String, open: () -> Unit): View {
         val memberships = groups.forTab(tab)
-        val desc = "Groups for $title" + memberships.joinToString("") { ", ${it.name}" }
+        val desc = tr("Groups for {0}", title) + memberships.joinToString("") { ", ${it.name}" }
         if (memberships.isEmpty()) return Ui.iconButton(activity, R.drawable.ic_groups, desc) { open() }.apply {
             background = Ui.rowPress(activity)
             setColorFilter(Ui.GREY)
@@ -122,7 +122,7 @@ internal class TabGroupUi<T : Any>(
                 setPadding(dp(6), 0, dp(8), dp(8))
             })
             if (groups.groups.isEmpty()) rows.addView(TextView(activity).apply {
-                text = "Keep related tabs together. One tab can belong to several groups."
+                text = tr("Keep related tabs together. One tab can belong to several groups.")
                 setTextColor(Ui.INK)
                 setPadding(dp(6), dp(6), dp(6), dp(10))
             })
@@ -141,23 +141,23 @@ internal class TabGroupUi<T : Any>(
                         changed()
                     }
                 }, LinearLayout.LayoutParams(0, WRAP_CONTENT, 1f))
-                line.addView(Ui.iconButton(activity, R.drawable.ic_rename, "Edit ${group.name}") {
+                line.addView(Ui.iconButton(activity, R.drawable.ic_rename, tr("Edit {0}", group.name)) {
                     edit(group, tab, ::draw)
                 }.apply { background = Ui.rowPress(activity) }, LinearLayout.LayoutParams(dp(48), dp(48)))
                 rows.addView(line)
             }
-            rows.addView(Ui.button(activity, "New group") {
+            rows.addView(Ui.button(activity, tr("New group")) {
                 edit(null, tab, ::draw)
             }, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(8) })
         }
         draw()
-        AlertDialog.Builder(activity).setTitle("Tab groups").setView(scroll).setPositiveButton("Done", null).show()
+        AlertDialog.Builder(activity).setTitle(tr("Tab groups")).setView(scroll).setPositiveButton(tr("Done"), null).show()
     }
 
     private fun edit(group: TabGroups.Group<T>?, tab: T?, after: () -> Unit) {
         var color = group?.color ?: (groups.groups.size % palette.size)
         val name = EditText(activity).apply {
-            hint = "Group name"
+            hint = tr("Group name")
             isSingleLine = true
             setTextColor(Ui.INK)
             setHintTextColor(Ui.GREY)
@@ -194,13 +194,13 @@ internal class TabGroupUi<T : Any>(
             addView(name)
             addView(colors, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply { topMargin = dp(12) })
         }
-        val dialog = AlertDialog.Builder(activity).setTitle(if (group == null) "New group" else "Edit group")
+        val dialog = AlertDialog.Builder(activity).setTitle(if (group == null) tr("New group") else tr("Edit group"))
             .setView(ScrollView(activity).apply { addView(body) })
-            .setNegativeButton("Cancel", null).setPositiveButton(if (group == null) "Create" else "Save", null)
-            .apply { if (group != null) setNeutralButton("Delete", null) }.show()
+            .setNegativeButton(tr("Cancel"), null).setPositiveButton(if (group == null) tr("Create") else tr("Save"), null)
+            .apply { if (group != null) setNeutralButton(tr("Delete"), null) }.show()
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener {
             val value = name.text.toString().trim()
-            if (!groups.validName(value, group)) { name.error = "Choose a unique group name."; return@setOnClickListener }
+            if (!groups.validName(value, group)) { name.error = tr("Choose a unique group name."); return@setOnClickListener }
             if (group != null) {
                 group.name = value
                 group.color = color
@@ -210,9 +210,9 @@ internal class TabGroupUi<T : Any>(
             after()
         }
         if (group != null) dialog.getButton(AlertDialog.BUTTON_NEUTRAL).setOnClickListener {
-            AlertDialog.Builder(activity).setTitle("Delete ${group.name}?")
-                .setMessage("All tabs will stay open. Their other groups will stay the same.")
-                .setNegativeButton("Cancel", null).setPositiveButton("Delete") { _, _ ->
+            AlertDialog.Builder(activity).setTitle(tr("Delete {0}?", group.name))
+                .setMessage(tr("All tabs will stay open. Their other groups will stay the same."))
+                .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Delete")) { _, _ ->
                     groups.delete(group)
                     dialog.dismiss()
                     changed()

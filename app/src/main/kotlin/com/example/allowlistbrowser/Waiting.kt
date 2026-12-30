@@ -53,9 +53,9 @@ object Waiting {
     fun left(millis: Long): String {
         val h = (millis + 30 * 60_000) / 3_600_000
         return when {
-            millis <= 0 -> "a moment"
-            h >= 1 -> "about $h ${if (h == 1L) "hour" else "hours"}"
-            else -> "about ${maxOf(1, millis / 60_000)} minutes"
+            millis <= 0 -> tr("a moment")
+            h >= 1 -> tr("about {0} {1}", h, if (h == 1L) tr("hour") else tr("hours"))
+            else -> tr("about {0} minutes", maxOf(1, millis / 60_000))
         }
     }
 }

@@ -26,6 +26,6 @@ internal class VideoQuality(private val context: Context) : WebExtension.Message
 
         fun cap(c: Context): Int = Ui.prefs(c).getInt(PREF, DEFAULT).takeIf { it in CHOICES } ?: DEFAULT
 
-        fun label(cap: Int) = if (cap == 0) "No limit" else "${cap}p"
+        fun label(cap: Int) = if (cap == 0) tr("No limit") else "${cap}p"
     }
 }

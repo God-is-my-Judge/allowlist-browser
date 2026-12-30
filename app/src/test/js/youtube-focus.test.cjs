@@ -318,7 +318,10 @@ test('Shorts hide idle controls, preserve captions and gestures and restore both
     function fixture() {
       document.body.innerHTML = '<ytm-app><yt-top-bar-view-model>Back</yt-top-bar-view-model></ytm-app>' +
         '<shorts-video><video></video><span class="ytp-caption-segment">Captions</span>' +
-        '<div id="gesture-layer">Swipe</div><ytm-reel-player-overlay-renderer>Channel</ytm-reel-player-overlay-renderer>' +
+        '<div id="gesture-layer">Swipe</div><ytm-reel-player-overlay-renderer>' +
+        '<yt-reel-channel-bar-view-model>Creator</yt-reel-channel-bar-view-model>' +
+        '<yt-shorts-video-title-view-model>Title</yt-shorts-video-title-view-model>' +
+        '<reel-action-bar-view-model>Actions</reel-action-bar-view-model></ytm-reel-player-overlay-renderer>' +
         '<yt-mweb-shorts-player-controls>Progress</yt-mweb-shorts-player-controls></shorts-video>';
       window.route = { pathname: '/shorts/Z2Hq7uhp67Y' };
       window.calls = [];
@@ -330,7 +333,8 @@ test('Shorts hide idle controls, preserve captions and gestures and restore both
         stopped = !on;
         video.dispatchEvent(new Event(on ? 'playing' : 'pause'));
       };
-      window.visible = () => ['yt-top-bar-view-model', 'ytm-reel-player-overlay-renderer', 'yt-mweb-shorts-player-controls',
+      window.visible = () => ['yt-top-bar-view-model', 'reel-action-bar-view-model', 'yt-mweb-shorts-player-controls',
+        'yt-reel-channel-bar-view-model', 'yt-shorts-video-title-view-model',
         'video', '#gesture-layer', '.ytp-caption-segment'].map(q => !!document.querySelector(q).getClientRects().length);
       let callback;
       window.startTimer = (fn, delay) => { callback = fn; return delay; };
@@ -342,8 +346,8 @@ test('Shorts hide idle controls, preserve captions and gestures and restore both
       JSON.stringify(read('shorts-controls.css')) + ';document.head.append(st)');
     await s.evaluate('((location, setTimeout, clearTimeout) => {\n' + read('shorts-controls.js') +
       '\n})(route, startTimer, stopTimer)');
-    const shown = [true, true, true, true, true, true];
-    const quiet = [false, false, false, true, true, true];
+    const shown = Array(8).fill(true);
+    const quiet = [false, false, false, true, true, true, true, true];
     assert.deepEqual(await s.evaluate('playing(true); visible()'), shown);
     assert.deepEqual(await s.evaluate('idle(); visible()'), quiet);
     for (const type of ['mousePressed', 'mouseReleased'])
@@ -386,19 +390,34 @@ test('a Short opened from YouTube lands on a /shorts/ address, which the Shorts 
       'YouTube opened a Short at ' + landed + ', which the Shorts rule (Policy.kt, isYouTubeShort) does not close.');
     const ready = await s.until('document.querySelector("shorts-video video")?.getClientRects().length', 16);
     if (!ready) return s.warn('No mobile Shorts player was available to check.');
-    // Keep this independent of autoplay. Check the live controls and leave the swipe surface alone.
+    // A laid-out title can still be transparent, clipped, or in the next Short below this one.
+    // Check the text inside the visible slide after the controls have settled.
     function visibleParts() {
-      return ['ytm-app #header-bar, ytm-mobile-topbar-renderer, ytm-app yt-top-bar-view-model', 'ytm-reel-player-overlay-renderer',
-        'shorts-video video', 'shorts-video #gesture-layer'].map(q =>
-        [...document.querySelectorAll(q)].some(el => el.getClientRects().length));
+      return ['ytm-app #header-bar, ytm-mobile-topbar-renderer, ytm-app yt-top-bar-view-model', 'shorts-video reel-action-bar-view-model, shorts-video .reel-player-overlay-actions',
+        'shorts-video video', 'shorts-video #gesture-layer',
+        'shorts-video yt-reel-channel-bar-view-model', 'shorts-video yt-shorts-video-title-view-model'].map(q =>
+        [...document.querySelectorAll(q)].some(el => {
+          if (!el.getClientRects().length) return false;
+          if (!q.includes('channel-bar') && !q.includes('video-title')) return true;
+          const text = el.querySelector('h1') || el;
+          const r = text.getBoundingClientRect();
+          return text.textContent.trim() && text.checkVisibility({opacityProperty: true, visibilityProperty: true}) &&
+            r.width > 0 && r.height > 0 && r.left < innerWidth && r.right > 0 &&
+            r.top >= 0 && r.bottom <= Math.min(innerHeight, document.documentElement.clientHeight) + 1;
+        }));
     }
     const parts = '(' + visibleParts + ')()';
     const before = await s.until('(()=>{const v=' + parts + ';return v.every(Boolean) && v})()', 10);
-    assert.ok(before, 'Mobile Shorts controls changed. Check the top bar, actions and gesture layer.');
+    assert.ok(before, 'Mobile Shorts markup changed. Check the controls, gesture layer, creator and title.');
     await s.evaluate('const quietStyle=document.createElement("style");quietStyle.textContent=' +
       JSON.stringify(read('shorts-controls.css')) + ';document.head.append(quietStyle);' +
       'document.documentElement.setAttribute("data-allowlist-quiet-short","")');
-    assert.deepEqual(await s.evaluate(parts), [false, false, true, true], 'Update shorts-controls.css.');
+    await s.evaluate('const shortVideo=document.querySelector("shorts-video video");' +
+      'shortVideo.muted=true; shortVideo.play().catch(()=>{}); true', true);
+    await pause(4000);
+    t.diagnostic('Short at ' + await s.evaluate('shortVideo.currentTime') + ' s. Layout check also runs with autoplay blocked.');
+    assert.deepEqual(await s.evaluate(parts), [false, false, true, true, true, true],
+      'Idle hides buttons while keeping the video, gestures, creator and title visible.');
     assert.deepEqual(await s.evaluate('document.documentElement.removeAttribute("data-allowlist-quiet-short");' + parts), before);
   } catch (error) {
     if (error instanceof assert.AssertionError) throw error;

@@ -71,7 +71,7 @@ internal class TabSearch(
 
     fun show() {
         if (dialog != null) return
-        val box = FindField(activity, "Text, title or address", options, withPattern = true) {
+        val box = FindField(activity, tr("Text, title or address"), options, withPattern = true) {
             options = it
             FindOptions.save(activity, it)
         }
@@ -83,7 +83,7 @@ internal class TabSearch(
         val choices = column()
         val checkboxes = pages.filter { it.available() }.associateWith { page ->
             CheckBox(activity).apply {
-                text = activity.getString(R.string.search_tab_title_address, page.title, AddressText.tabPreview(page.address))
+                text = activity.uiString(R.string.search_tab_title_address, page.title, AddressText.tabPreview(page.address))
                 ellipsize = TextUtils.TruncateAt.END
                 maxLines = 2
                 minHeight = dp(56)
@@ -91,14 +91,14 @@ internal class TabSearch(
                 choices.addView(this)
             }
         }
-        val toggle = Ui.button(activity, "Select all") {
+        val toggle = Ui.button(activity, tr("Select all")) {
             val visible = checkboxes.values.filter { it.visibility == View.VISIBLE }
             val check = visible.any { !it.isChecked }
             visible.forEach { it.isChecked = check }
         }
         fun updateSelection() {
             toggle.visibility = if (checkboxes.values.any { it.visibility == View.VISIBLE }) View.VISIBLE else View.GONE
-            toggle.text = if (checkboxes.values.all { it.visibility != View.VISIBLE || it.isChecked }) "Deselect all" else "Select all"
+            toggle.text = if (checkboxes.values.all { it.visibility != View.VISIBLE || it.isChecked }) tr("Deselect all") else tr("Select all")
         }
         checkboxes.forEach { (page, box) ->
             box.setOnCheckedChangeListener { _, checked ->
@@ -114,12 +114,12 @@ internal class TabSearch(
             isFocusableInTouchMode = true
             setPadding(dp(20), dp(4), dp(20), dp(12))
             addView(box)
-            addView(Ui.fold(activity, "Choose tabs", choices, open = scopeOpen) { scopeOpen = it })
+            addView(Ui.fold(activity, tr("Choose tabs"), choices, open = scopeOpen) { scopeOpen = it })
             addView(output)
         }
         val scroll = ScrollView(activity).apply { addView(panel) }
-        val window = AlertDialog.Builder(activity).setTitle("Find across tabs")
-            .setView(scroll).setNegativeButton("Close", null).setPositiveButton("Search", null).create()
+        val window = AlertDialog.Builder(activity).setTitle(tr("Find across tabs"))
+            .setView(scroll).setNegativeButton(tr("Close"), null).setPositiveButton(tr("Search"), null).create()
         dialog = window
         var keep = false
 
@@ -129,25 +129,25 @@ internal class TabSearch(
             val hits = found.hits.filter { it.page.available() }
             val unavailable = found.skipped + (found.hits.size - hits.size)
             output.addView(note(when (hits.size) {
-                0 -> "No matching tabs found"
-                1 -> "1 matching tab"
-                else -> "${hits.size} matching tabs"
+                0 -> tr("No matching tabs found")
+                1 -> tr("1 matching tab")
+                else -> tr("{0} matching tabs", hits.size)
             }))
-            if (found.includesUnloaded) output.addView(note("Unloaded tabs are searched by title and address only."))
+            if (found.includesUnloaded) output.addView(note(tr("Unloaded tabs are searched by title and address only.")))
             if (unavailable > 0) {
-                output.addView(note(if (unavailable == 1) "1 tab’s page text is unavailable or has changed"
-                    else "$unavailable tabs have unavailable or changed page text"))
+                output.addView(note(if (unavailable == 1) tr("1 tab’s page text is unavailable or has changed")
+                    else tr("{0} tabs have unavailable or changed page text", unavailable)))
             }
             for (hit in hits) {
                 val inPage = when {
                     hit.total == null -> null
-                    hit.total <= 0 -> "Match in page"
-                    hit.total == 1 -> "1 match in page"
-                    hit.total >= MAX_MATCHES -> "${MAX_MATCHES}+ matches in page"
-                    else -> "${hit.total} matches in page"
+                    hit.total <= 0 -> tr("Match in page")
+                    hit.total == 1 -> tr("1 match in page")
+                    hit.total >= MAX_MATCHES -> tr("{0}+ matches in page", MAX_MATCHES)
+                    else -> tr("{0} matches in page", hit.total)
                 }
                 val matches = listOfNotNull(hit.fields?.label, inPage).joinToString(" · ") +
-                    (hit.first?.let { " · first: “${it.take(40)}${if (it.length > 40) "…" else ""}”" } ?: "")
+                    (hit.first?.let { tr(" · first: “{0}{1}”", it.take(40), if (it.length > 40) "…" else "") } ?: "")
                 output.addView(Ui.button(activity, "${hit.page.title}\n${AddressText.tabPreview(hit.page.address)} · $matches") {
                     if (!hit.page.available()) {
                         drawResults()
@@ -170,7 +170,7 @@ internal class TabSearch(
         fun submit() {
             val chosen = options
             query = if (chosen.pattern) field.text.toString() else field.text.toString().trim()
-            if (query.isBlank()) { field.error = "Enter text to find"; return }
+            if (query.isBlank()) { field.error = tr("Enter text to find"); return }
             val pattern = if (!chosen.pattern) null else try {
                 FindPattern.compile(query, chosen.matchCase, chosen.wholeWord)
             } catch (e: FindPattern.Invalid) {
@@ -180,7 +180,7 @@ internal class TabSearch(
             val targets = checkboxes.keys.filter { it in selected && it.available() }
             if (targets.isEmpty()) {
                 output.removeAllViews()
-                output.addView(note("Choose an open tab to search."))
+                output.addView(note(tr("Choose an open tab to search.")))
                 return
             }
             activity.getSystemService(InputMethodManager::class.java)?.hideSoftInputFromWindow(field.windowToken, 0)
@@ -188,7 +188,7 @@ internal class TabSearch(
             panel.requestFocus()
             results = null
             output.removeAllViews()
-            output.addView(note("Searching open tabs…"))
+            output.addView(note(tr("Searching open tabs…")))
             val searchButton = window.getButton(AlertDialog.BUTTON_POSITIVE)
             searchButton.isEnabled = false
             // Check only the chosen regular tabs. Match the full local address even when

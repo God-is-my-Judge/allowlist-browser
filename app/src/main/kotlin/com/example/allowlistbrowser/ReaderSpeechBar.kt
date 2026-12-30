@@ -71,10 +71,10 @@ internal class ReaderSpeechBar(
             contentDescription = description
             tooltipText = description
         }
-    private val slower = rateButton("−", "Read slower", -1)
-    private val faster = rateButton("+", "Read faster", 1)
+    private val slower = rateButton("−", tr("Read slower"), -1)
+    private val faster = rateButton("+", tr("Read faster"), 1)
     private val unavailable = TextView(activity).apply {
-        text = "Read aloud needs an installed offline voice."
+        text = tr("Read aloud needs an installed offline voice.")
         textSize = 14f
         setTextColor(Ui.INK)
         setPadding(dp(6), dp(4), dp(6), dp(4))
@@ -90,7 +90,7 @@ internal class ReaderSpeechBar(
         addView(slower, LayoutParams(dp(48), WRAP_CONTENT))
         addView(speed, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(faster, LayoutParams(dp(48), WRAP_CONTENT))
-        addView(Ui.iconButton(activity, R.drawable.ic_settings, "Speech settings") {
+        addView(Ui.iconButton(activity, R.drawable.ic_settings, tr("Speech settings")) {
             speech.beforeSettings()
             settings()
         }.apply {
@@ -112,7 +112,7 @@ internal class ReaderSpeechBar(
             override fun onPrepareActionMode(mode: ActionMode, menu: Menu): Boolean {
                 if (!speak.isEnabled || !article.hasSelection() || menu.findItem(read) != null) return false
                 val order = menu.findItem(android.R.id.copy)?.order ?: Menu.NONE
-                menu.add(Menu.NONE, read, order, "Read from here").setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
+                menu.add(Menu.NONE, read, order, tr("Read from here")).setShowAsAction(MenuItem.SHOW_AS_ACTION_IF_ROOM)
                 return true
             }
             override fun onActionItemClicked(mode: ActionMode, item: MenuItem): Boolean {
@@ -135,7 +135,7 @@ internal class ReaderSpeechBar(
         // Leave four 48 dp targets intact on a small phone. The toggle always has a spoken name.
         val width = MeasureSpec.getSize(widthMeasureSpec) - paddingLeft - paddingRight
         val spare = width - dp(48 * 3) - maxOf(dp(48), speed.paint.measureText(speed.text.toString()).toInt())
-        label.visibility = if (spare >= dp(32) + label.paint.measureText("Resume")) VISIBLE else GONE
+        label.visibility = if (spare >= dp(32) + label.paint.measureText(tr("Resume"))) VISIBLE else GONE
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
     }
 
@@ -148,11 +148,11 @@ internal class ReaderSpeechBar(
         val missing = speech.state == State.UNAVAILABLE
         val paused = speech.state == State.PAUSED
         visibility = if (speech.state == State.IDLE) GONE else VISIBLE
-        speak.text = if (speech.state == State.IDLE || missing) "Read aloud" else "Stop"
+        speak.text = if (speech.state == State.IDLE || missing) tr("Read aloud") else tr("Stop")
         unavailable.visibility = if (missing) VISIBLE else GONE
         for (control in listOf(playPause, slower, speed, faster)) control.visibility = if (missing) GONE else VISIBLE
-        label.text = if (paused) "Resume" else "Pause"
-        playPause.contentDescription = if (paused) "Resume reading" else "Pause reading"
+        label.text = if (paused) tr("Resume") else tr("Pause")
+        playPause.contentDescription = if (paused) tr("Resume reading") else tr("Pause reading")
         playPause.tooltipText = playPause.contentDescription
         symbol.setImageResource(if (paused) R.drawable.ic_speech_resume else R.drawable.ic_speech_pause)
         speed.text = speech.speed

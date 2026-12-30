@@ -69,6 +69,9 @@ Don’t you know that friendship with the world is hostility toward God? … But
 ### James 4:13-17
 Come now, you who say, “Today or tomorrow we will travel to such and such a city and spend a year there and do business and make profit.” Yet you do not know what tomorrow will bring – what your life will be! For you are like vapor that appears for a little while, then vanishes. Instead you should say, “If the Lord wills, we will live and do this or that.” But as it is, you boast in your arrogance. All such boasting is evil. So it is sin to know the good and yet not do it.
 
+### Jude 1-2, 20-21, 24-25
+Jude, a servant of Jesus Christ … To those who are the called, loved by God … and kept for … Christ. May mercy, peace, and love be multiplied to you … dear friends, as you build yourselves up in your most holy faith, praying in the Holy Spirit, keep yourselves in the love of God … Now to him who is able to protect you from stumbling and to make you stand in the presence of his glory, without blemish and with great joy, to the only God our Savior, through Jesus Christ our Lord, be glory, majesty, power, and authority … now and forever. Amen.
+
 ### Exodus 20:2-3, 5-8, 12-17, 20
 “I am the LORD your God, who brought you out of … slavery. Do not have other gods. … Do not … worship [idols] & do not serve them … for I … am a jealous God, bringing … consequences … but showing faithful love to a thousand generations of those who love me & keep my commands. Do not misuse the name of … God. … Remember the Sabbath … Honor your father and your mother. Do not murder, … commit adultery, … steal, … give false testimony, [or] covet.” … God has come to test you, so that you will fear him and will not sin.
 
@@ -253,6 +256,9 @@ Is anyone among you suffering, [or] cheerful, [or] sick? … He must pray, … s
 
 ### James 3:2, 10, 12, 18, 17
 For we all stumble in many ways. … From the same mouth come blessing and cursing. My brothers, these things ought not to be so. … Can a fig tree … produce olives, or a vine produce figs? … The fruit of righteousness is sown in peace by those who make peace. … The wisdom from above is first pure, then peaceable, considerate, submissive, full of mercy and good fruits, without doubting, without hypocrisy.
+
+### Jude 3-5, 22-23
+Beloved, … contend earnestly for the faith which was once for all handed down to the saints. For certain persons have crept in unnoticed, … who were long beforehand marked out for this condemnation, ungodly persons who turn the grace of our God into sensuality and deny our only Master and Lord. … Jesus, having once saved a people out of the land of Egypt, subsequently destroyed those who did not believe. … On some, who are doubting, have mercy; and for others, save, snatching them out of the fire; and on others have mercy with fear, hating even the tunic polluted by the flesh.
 
 ### Exodus 24:7, 17; 32:23, 30, 34
 [Moses read] the book of the covenant [to] the people. They said, “All that Yahweh has spoken we will do, and we will be obedient.” … The appearance of the glory of Yahweh was like a consuming fire on the mountaintop. … [Later, the people said,] “Make gods for us who will go before us.” [3000 were killed.] Moses said … “Now I am going up to Yahweh, perhaps I can make atonement for your sin.” [God said] “My angel shall go before you, [but] I will punish them for their sin.”

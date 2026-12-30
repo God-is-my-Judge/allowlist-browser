@@ -2,32 +2,45 @@ package com.example.allowlistbrowser
 
 import java.time.Instant
 
+/** One change the PIN screen can make by itself, described in full before the PIN is typed. */
+internal interface PinChange {
+    val label: String
+    val scope: String
+    val description: String
+    val note: String? get() = null
+
+    /** Null when the rules changed meanwhile, so nothing else than what was shown is saved. */
+    fun applyTo(current: Settings): Settings?
+}
+
 /** A single, fully described change. Rebuild it from the current list after checking the PIN. */
 internal data class QuickAllow(
     val target: Request,
     val addsToList: Boolean,
     val unblock: Boolean,
     val resume: Instant?,
-) {
-    val label get() = when (target) {
-        is Request.Page -> "Page"
-        is Request.Site -> if (target.entry.subdomains) "Site" else "Host"
-        is Request.Extra -> if (target.owner.startsWith("https://")) "Page resources" else "Site resources"
+) : PinChange {
+    override val label get() = when (target) {
+        is Request.Page -> tr("Page")
+        is Request.Site -> if (target.entry.subdomains) tr("Site") else tr("Host")
+        is Request.Extra -> if (target.owner.startsWith("https://")) tr("Page resources") else tr("Site resources")
     }
 
-    val scope get() = when (target) {
-        is Request.Page -> target.page.url + if (target.page.query.isEmpty()) "\nIncludes pages under this path." else ""
-        is Request.Site -> target.name + if (target.entry.subdomains) "\nIncludes subdomains." else "\nThis host only."
-        is Request.Extra -> target.name + "\nFor pictures, scripts and sound on " + target.owner + " only."
+    override val scope get() = when (target) {
+        is Request.Page -> target.page.url + if (target.page.query.isEmpty()) tr("\nIncludes pages under this path.") else ""
+        is Request.Site -> target.name + if (target.entry.subdomains) tr("\nIncludes subdomains.") else tr("\nThis host only.")
+        is Request.Extra -> target.name + tr("\nFor pictures, scripts and sound on ") + target.owner + tr(" only.")
     }
 
-    val description get() = buildList {
-        if (resume != null) add("End the pause for this entry.")
-        if (unblock) add("Remove this entry from the block list.")
-        if (addsToList) add(if (target is Request.Extra) "Allow these resources." else "Add this entry to the allowlist.")
+    val canSetTimer get() = addsToList && !unblock && resume == null && target !is Request.Extra
+
+    override val description get() = buildList {
+        if (resume != null) add(tr("End the pause for this entry."))
+        if (unblock) add(tr("Remove this entry from the block list."))
+        if (addsToList) add(if (target is Request.Extra) tr("Allow these resources.") else tr("Add this entry to the allowlist."))
     }.joinToString(" ")
 
-    fun applyTo(current: Settings): Settings? {
+    override fun applyTo(current: Settings): Settings? {
         if (current.quickAllow(target) != this) return null
         var edited = current
         if (resume != null) edited = edited.withoutTemporaryBlock(target)
@@ -50,7 +63,8 @@ internal fun Settings.quickAllow(target: Request): QuickAllow? {
     // A recurring block belongs to its schedule. Only a matching, permanent entry can be removed here.
     if (unblock && target.listKey in blockHours) return null
     val resume = temporaryBlocks()[target]
-    val addsToList = !covers(target)
+    // Resuming must not turn an unlisted or temporarily allowed address into a permanent grant.
+    val addsToList = resume == null && !covers(target)
     if (!addsToList && !unblock && resume == null) return null
     val remaining = if (unblock) withoutBlock(target) else this
     if (remaining.explicitlyBlocks(target)) return null

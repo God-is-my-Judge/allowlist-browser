@@ -64,8 +64,9 @@ object ListFile {
             if (!body.endsWith("\n")) append('\n')
             append("```\n")
         }
-        inEffect?.let { block(IN_EFFECT, it.encode()) }
-        waiting?.let { block(WAITING, it.encode()) }
+        // An old or edited backup must never resurrect a one-time permission.
+        inEffect?.let { block(IN_EFFECT, it.copy(allowUntil = emptyMap()).encode()) }
+        waiting?.let { block(WAITING, it.copy(allowUntil = emptyMap()).encode()) }
         if (requests.isNotEmpty()) block(REQUESTS, Request.encode(requests, details))
         if (bookmarks.isNotEmpty()) block(BOOKMARKS, encodeBookmarks(bookmarks), kind = "bookmarks")
     }
@@ -104,7 +105,7 @@ object ListFile {
                         requests += Request.decode(body)
                         details += RequestInfo.decode(body)
                     }
-                    else Settings.decode(body)?.let { lists += Part(heading.ifEmpty { "List" }, it) } ?: unreadable++
+                    else Settings.decode(body)?.takeIf { it.allowUntil.isEmpty() }?.let { lists += Part(heading.ifEmpty { "List" }, it) } ?: unreadable++
                     block = null
                 }
                 block != null -> block.append(line).append('\n')

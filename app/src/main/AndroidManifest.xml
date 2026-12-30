@@ -9,6 +9,8 @@
     <!-- Music keeps playing with the screen locked or another app open, with media controls (MediaService). -->
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_MEDIA_PLAYBACK" />
+    <!-- Hides other apps' floating windows while Settings and its PIN are on screen (Android 12+). -->
+    <uses-permission android:name="android.permission.HIDE_OVERLAY_WINDOWS" />
     <queries>
         <intent><action android:name="android.intent.action.TTS_SERVICE" /></intent>
     </queries>
@@ -16,6 +18,8 @@
     <!-- allowBackup=false: the list and PIN can't be swapped out via backup/restore.
          usesCleartextTraffic=false: https only, plain http pages won't load. -->
     <application
+        android:supportsRtl="true"
+        android:localeConfig="@xml/browser_languages"
         android:label="Allowlist Browser"
         android:icon="@mipmap/ic_launcher"
         android:roundIcon="@mipmap/ic_launcher"

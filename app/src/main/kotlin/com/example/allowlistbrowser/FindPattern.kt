@@ -153,7 +153,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
 
         fun parse(): Node {
             val n = alternation()
-            if (i < p.length) fail(if (p[i] == ')') "There’s a ) without its (." else "Unexpected ${p[i]}.")
+            if (i < p.length) fail(if (p[i] == ')') tr("There’s a ) without its (.") else tr("Unexpected {0}.", p[i]))
             return n
         }
 
@@ -184,17 +184,17 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
                     val (low, high, length) = braces(i) ?: return atom   // a plain {
                     min = low
                     max = high
-                    if (max in 0 until min) fail("In {$min,$max} the second number must be at least the first.")
-                    if (min > MAX_REPEAT || max > MAX_REPEAT) fail("Repeats of more than $MAX_REPEAT aren’t supported.")
+                    if (max in 0 until min) fail(tr("In {{0},{1}} the second number must be at least the first.", min, max))
+                    if (min > MAX_REPEAT || max > MAX_REPEAT) fail(tr("Repeats of more than {0} aren’t supported.", MAX_REPEAT))
                     i += length
                 }
                 else -> return atom
             }
-            if (atom is Node.Assert) fail("Nothing to repeat before ${p[i - 1]}.")
+            if (atom is Node.Assert) fail(tr("Nothing to repeat before {0}.", p[i - 1]))
             var greedy = true
             if (i < p.length && p[i] == '?') { greedy = false; i++ }
             if (i < p.length && (p[i] in "*+?" || (p[i] == '{' && braces(i) != null)))
-                fail("Two repeats in a row (like a** or a{2}+) aren’t supported.")
+                fail(tr("Two repeats in a row (like a** or a{2}+) aren’t supported."))
             return Node.Repeat(atom, min, max, greedy)
         }
 
@@ -222,10 +222,10 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
                     if (p.startsWith("?:", i)) i += 2
                     else if (i < p.length && p[i] == '?') fail(
                         if (p.startsWith("?=", i) || p.startsWith("?!", i) || p.startsWith("?<=", i) || p.startsWith("?<!", i))
-                            "Look-ahead and look-behind aren’t supported." else "Named groups and (?…) flags aren’t supported."
+                            tr("Look-ahead and look-behind aren’t supported.") else tr("Named groups and (?…) flags aren’t supported.")
                     )
                     val inner = if (i < p.length && p[i] == ')') Node.Seq(emptyList()) else alternation()
-                    if (i >= p.length || p[i] != ')') fail("A ( is missing its ).")
+                    if (i >= p.length || p[i] != ')') fail(tr("A ( is missing its )."))
                     i++
                     inner
                 }
@@ -234,7 +234,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
                 '^' -> Node.Assert(LINE_START)
                 '$' -> Node.Assert(LINE_END)
                 '\\' -> escape(inClass = false)
-                '*', '+', '?' -> fail("Nothing to repeat before $c.")
+                '*', '+', '?' -> fail(tr("Nothing to repeat before {0}.", c))
                 else -> Node.Chars(CharSet(chars = c.toString()))
             }
         }
@@ -276,7 +276,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
             val classes = mutableListOf<Char>()
             var first = true
             while (true) {
-                if (i >= p.length) fail("A [ is missing its ].")
+                if (i >= p.length) fail(tr("A [ is missing its ]."))
                 val c = p[i]
                 if (c == ']' && !first) { i++; break }
                 first = false
@@ -296,7 +296,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
                 if (i + 1 < p.length && p[i] == '-' && p[i + 1] != ']') {
                     i++
                     val high = member() ?: fail("A range can’t end in a class like \\d.")
-                    if (high < low) fail("The range $low-$high is backwards.")
+                    if (high < low) fail(tr("The range {0}-{1} is backwards.", low, high))
                     ranges += low..high
                 } else chars.append(low)
             }
@@ -308,7 +308,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
         val out = ArrayList<Inst>()
 
         fun add(inst: Inst): Int {
-            if (out.size >= MAX_PROGRAM) throw Invalid("That pattern is too long.")
+            if (out.size >= MAX_PROGRAM) throw Invalid(tr("That pattern is too long."))
             out += inst
             return out.size - 1
         }
@@ -386,7 +386,7 @@ internal class FindPattern private constructor(private val program: Array<Inst>,
          * right before or after. Throws [Invalid] with a reason a person can act on.
          */
         fun compile(pattern: String, matchCase: Boolean, wholeWord: Boolean): FindPattern {
-            if (pattern.isEmpty()) throw Invalid("Enter a pattern.")
+            if (pattern.isEmpty()) throw Invalid(tr("Enter a pattern."))
             var node = Parser(pattern).parse()
             if (wholeWord) node = Node.Seq(listOf(Node.Assert(NO_WORD_BEFORE), node, Node.Assert(NO_WORD_AFTER)))
             val c = Compiler()

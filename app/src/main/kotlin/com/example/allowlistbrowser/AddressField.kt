@@ -31,6 +31,7 @@ import android.widget.TextView
  * keyboard, which is told the text changed, as Firefox's address bar does.
  */
 internal class AddressField(context: Context) : EditText(context) {
+    init { textDirection = View.TEXT_DIRECTION_LTR }
     /** What [typed] completes to, or null; null for no completion. */
     var completer: ((typed: String) -> String?)? = null
 
@@ -74,12 +75,12 @@ internal class AddressField(context: Context) : EditText(context) {
                 Ui.leadingIcon(context, this, R.drawable.ic_connection_warning, Ui.RED)
                 compoundDrawablePadding = Ui.dp(context, 6)
             } else setCompoundDrawablesRelative(null, null, null, null)
-            if (Build.VERSION.SDK_INT >= 30) stateDescription = if (show) "Connection not secure" else null
+            if (Build.VERSION.SDK_INT >= 30) stateDescription = if (show) tr("Connection not secure") else null
         }
 
     override fun onInitializeAccessibilityNodeInfo(info: AccessibilityNodeInfo) {
         super.onInitializeAccessibilityNodeInfo(info)
-        if (Build.VERSION.SDK_INT < 30 && connectionWarning) info.hintText = "Connection not secure"
+        if (Build.VERSION.SDK_INT < 30 && connectionWarning) info.hintText = tr("Connection not secure")
     }
 
     private var completionStart = -1      // where the completion starts; it runs to the end

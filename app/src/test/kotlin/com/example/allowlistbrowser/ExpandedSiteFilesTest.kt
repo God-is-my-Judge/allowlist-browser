@@ -22,6 +22,24 @@ class ExpandedSiteFilesTest {
         assertTrue(suggestions("apple.com.other.test").isEmpty())
     }
 
+    @Test fun primeVideoOffersItsFilmFilesAndAmazonShoppingDoesNot() {
+        val prime = suggestions("primevideo.com", true)
+        assertEquals(prime, suggestions("www.primevideo.com"))
+        assertEquals(listOf("m.media-amazon.com", "images-na.ssl-images-amazon.com",
+            "cloudfront.xp-assets.aiv-cdn.net", "*.pv-cdn.net"), prime)
+        assertFalse(suggestions("amazon.com", true).any { "pv-cdn" in it || "aiv-cdn" in it })
+        val owner = "*.primevideo.com"
+        val rules = Settings(listOf(Allowlist.Entry("primevideo.com", true)), home = "")
+        val all = SiteFiles.suggestions(rules, owner).fold(rules) { s, e -> s.withExtra(owner, e) }
+        assertTrue(SiteFiles.suggestions(all, owner).isEmpty())
+        val film = "https://abc1.ta.vod-dash.main.amazon.pv-cdn.net/film.mp4"
+        assertTrue(all.policy().allowsPart(film, "https://www.primevideo.com/detail/1"))
+        assertFalse(all.policy().allowsPage(film))
+        assertFalse(all.policy().allowsPart(film, "https://www.amazon.com/"))
+        val blocked = rules.copy(blockedSites = listOf(Allowlist.Entry("pv-cdn.net", true)))
+        assertFalse("*.pv-cdn.net" in SiteFiles.suggestions(blocked, owner).map { Settings.show(it) })
+    }
+
     @Test fun approvingOneSuggestedHostOnlyProvidesFilesForTheSelectedOwner() {
         val owner = "*.dropbox.com"
         val rules = Settings(listOf(Allowlist.Entry("dropbox.com", true), Allowlist.Entry("other.test")), home = "")

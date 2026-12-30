@@ -69,9 +69,9 @@ internal class FindField(
     private class Chip(val view: TextView, val name: String, val isOn: (FindOptions) -> Boolean, val flip: (FindOptions) -> FindOptions)
 
     private val chips = buildList {
-        add(chip("Aa", "Match case", { it.matchCase }) { it.copy(matchCase = !it.matchCase) })
-        add(chip("Word", "Whole words only", { it.wholeWord }) { it.copy(wholeWord = !it.wholeWord) })
-        if (withPattern) add(chip(".*", "Pattern (regular expression)", { it.pattern }) { it.copy(pattern = !it.pattern) })
+        add(chip("Aa", tr("Match case"), { it.matchCase }) { it.copy(matchCase = !it.matchCase) })
+        add(chip(tr("Word"), tr("Whole words only"), { it.wholeWord }) { it.copy(wholeWord = !it.wholeWord) })
+        if (withPattern) add(chip(".*", tr("Pattern (regular expression)"), { it.pattern }) { it.copy(pattern = !it.pattern) })
     }
     private val row = LinearLayout(c).apply {
         gravity = Gravity.CENTER_VERTICAL
@@ -160,7 +160,7 @@ internal class FindField(
         chip.view.setPadding(Ui.dp(context, 12), 0, Ui.dp(context, 12), 0)
         chip.view.setTextColor(if (on) Ui.BLUE else Ui.GREY)
         chip.view.setTypeface(Typeface.DEFAULT, if (on) Typeface.BOLD else Typeface.NORMAL)
-        chip.view.contentDescription = "${chip.name}, ${if (on) "on" else "off"}"
+        chip.view.contentDescription = "${chip.name}, ${if (on) tr("on") else tr("off")}"
     }
 
     private fun showChips() {
@@ -178,13 +178,13 @@ internal class FindBar(
     options: FindOptions? = null,
     close: () -> Unit,
 ) : LinearLayout(c) {
-    private val box = FindField(c, "Find in page", options ?: FindOptions.saved(c), withPattern = false) {
+    private val box = FindField(c, tr("Find in page"), options ?: FindOptions.saved(c), withPattern = false) {
         FindOptions.save(context, FindOptions.saved(context).copy(matchCase = it.matchCase, wholeWord = it.wholeWord))
         search()
     }
     val field get() = box.field
-    private val previous = Ui.iconButton(c, R.drawable.ic_arrow_up, "Previous match") { search(GeckoSession.FINDER_FIND_BACKWARDS) }
-    private val next = Ui.iconButton(c, R.drawable.ic_arrow_down, "Next match") { search(GeckoSession.FINDER_FIND_FORWARD) }
+    private val previous = Ui.iconButton(c, R.drawable.ic_arrow_up, tr("Previous match")) { search(GeckoSession.FINDER_FIND_BACKWARDS) }
+    private val next = Ui.iconButton(c, R.drawable.ic_arrow_down, tr("Next match")) { search(GeckoSession.FINDER_FIND_FORWARD) }
     private val count = TextView(c).apply {
         textSize = 13f
         setTextColor(Ui.GREY)
@@ -202,7 +202,7 @@ internal class FindBar(
         addView(LinearLayout(c).apply {
             gravity = Gravity.TOP           // in line with the text when the options take a second line
             addView(box, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            val dismiss = Ui.iconButton(c, R.drawable.ic_close, "Close find in page") { close() }
+            val dismiss = Ui.iconButton(c, R.drawable.ic_close, tr("Close find in page")) { close() }
             for (button in listOf(previous, next, dismiss)) {
                 addView(button, LayoutParams(Ui.dp(c, 48), LayoutParams.WRAP_CONTENT).apply { marginStart = Ui.dp(c, 4) })
             }
@@ -211,7 +211,7 @@ internal class FindBar(
         else addView(LinearLayout(c).apply {
             gravity = Gravity.CENTER_VERTICAL
             addView(count, LayoutParams(0, LayoutParams.WRAP_CONTENT, 1f))
-            addView(Ui.button(c, "Back to results", onClick = backToResults))
+            addView(Ui.button(c, tr("Back to results"), onClick = backToResults))
         }, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.WRAP_CONTENT).apply { topMargin = Ui.dp(c, 6) })
         finder.displayFlags = GeckoSession.FINDER_DISPLAY_HIGHLIGHT_ALL
         showCount("")
@@ -250,12 +250,12 @@ internal class FindBar(
         finder.find(if (direction == null) term else null, (direction ?: 0) or box.options.finderFlags).accept({ result ->
             if (!active || stamp != revision || result == null) return@accept
             when {
-                !result.found -> showCount("No matches")
-                result.total > 0 && result.current > 0 -> showCount("${result.current} of ${result.total}", true)
-                else -> showCount("Match found", true)
+                !result.found -> showCount(tr("No matches"))
+                result.total > 0 && result.current > 0 -> showCount(tr("{0} of {1}", result.current, result.total), true)
+                else -> showCount(tr("Match found"), true)
             }
         }, {
-            if (active && stamp == revision) showCount("Search unavailable on this page")
+            if (active && stamp == revision) showCount(tr("Search unavailable on this page"))
         })
     }
 
