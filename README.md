@@ -377,7 +377,8 @@ The independent fallback time check can still contact www.gstatic.com if Android
 The list, PIN (salted and hashed), bookmarks, open tabs and use counts stay on the phone. The app
 has no developer server, accounts, ads or analytics. Sites you open receive ordinary web requests,
 including your IP address. Protected video, if your trusted partner allows it for a site, uses
-Google’s Widevine in Android, which may contact Google. Details: [privacy policy](https://god-is-my-judge.github.io/allowlist-browser/privacy.html).
+Google’s Widevine in Android, which may contact Google. That feature is why Google Play lists
+“Device or other IDs” as collected. The developer receives none of it. Details: [privacy policy](https://god-is-my-judge.github.io/allowlist-browser/privacy.html).
 
 Contact: JesusCodedLife@gmail.com
 
