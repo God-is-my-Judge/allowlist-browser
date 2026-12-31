@@ -1124,7 +1124,7 @@ class SettingsActivity : Activity() {
             box.addView(heading(action.label))
             box.addView(text(action.scope, 16f))
             box.addView(text(action.description, 16f).apply { setPadding(0, dp(12), 0, dp(8)) })
-            action.note?.let { box.addView(optionNote(it)) }
+            action.note?.let { box.addView(text(it, 15f).apply { setPadding(0, 0, 0, dp(8)) }) }
             if (entry?.addsToList == true) box.showResources(entry.target)
             if (store.tick(waitingClock()) != null) box.addView(optionNote(
                 tr("The initial wait still applies. Only the starting list can open during the wait.")))
@@ -1854,6 +1854,7 @@ class SettingsActivity : Activity() {
             "It isn’t available in temporary tabs.")))
         if (s.protectedVideo.isEmpty()) box.addView(empty(tr("None.")))
         for (e in s.protectedVideo.keys) box.addView(row(e.host, subNote(e), removeButton(e.host) { change(s, s.withoutProtectedVideo(e)) }))
+        box.addView(text(ProtectedVideo.notice, 15f).apply { setPadding(0, dp(8), 0, 0) })
         box.addView(adder("example.org", subdomainsByDefault = true) { e -> change(s, s.allowingProtectedVideo(ProtectedVideo.typed(e), today())) })
 
         box.addView(heading(tr("Switches")))
@@ -3266,7 +3267,8 @@ class SettingsActivity : Activity() {
                 // A copy that turns general access on asks the trusted partner first, as Browser mode does.
                 settingsDialog().setTitle(tr("Replace your lists and rules?"))
                     .setMessage(tr("This will replace your allowlist, blocks, schedules and site rules with “{0}”.\n\n", part.name) +
-                        if (changes.isEmpty()) tr("Nothing would change.") else tr("What changes:\n") + changes.joinToString("\n") { "• $it" })
+                        if (changes.isEmpty()) tr("Nothing would change.") else tr("What changes:\n") + changes.joinToString("\n") { "• $it" } +
+                        ProtectedVideo.noticeFor(old, new))
                     .setNegativeButton(tr("Cancel"), null).setPositiveButton(tr("Replace")) { _, _ ->
                         if (unlocked) {
                             if (old.generalAccessGroup == null && new.generalAccessGroup != null)

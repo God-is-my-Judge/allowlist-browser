@@ -29,6 +29,14 @@ internal object ProtectedVideo {
     fun decode(value: String?): Allowlist.Entry? =
         value?.takeIf { it.length <= 300 }?.let { Allowlist.Entry.parse(it) }?.takeIf { Settings.show(it) == value }
 
+    /** What allowing a site sends, and to whom. In plain sight wherever a site can be allowed: PIN screen, Site rules, Replace. */
+    val notice get() = tr("Playing uses Widevine, a Google part of Android. An allowed site gets its own random playback " +
+        "identifier. To set up Widevine, Android may contact Google, which then receives your IP address and technical details of this phone.")
+
+    /** The notice under a list of changes, when they allow a site that wasn't allowed before. */
+    fun noticeFor(old: Settings, new: Settings) =
+        if ((new.protectedVideo.keys - old.protectedVideo.keys).isEmpty()) "" else "\n\n" + notice
+
     fun encode(site: Allowlist.Entry, day: LocalDate) = Settings.show(site) + "\t" + day
 
     fun decodeLine(value: String): Pair<Allowlist.Entry, LocalDate>? {
@@ -43,8 +51,7 @@ internal object ProtectedVideo {
         override val scope get() = site.host + if (site.subdomains) tr("\nIncludes subdomains.") else tr("\nThis host only.")
         override val description get() = tr("Let this site play films, shows and music that are protected against copying. " +
             "That can include everything in its catalogue, so check the site’s own maturity settings first.")
-        override val note get() = tr("Playing uses Widevine, a Google part of Android. This site gets its own " +
-            "playback identifier, and Android may contact Google to set it up.")
+        override val note get() = notice
         override fun applyTo(current: Settings) =
             if (site in current.protectedVideo) null else current.allowingProtectedVideo(site, day)
     }

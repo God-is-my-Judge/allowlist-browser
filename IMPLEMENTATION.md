@@ -333,7 +333,9 @@ session and shows a hedged warning with "Advisory provided by Google", with no w
   allowed (`protected-video *.example.org<TAB>2026-12-29`), saved with the list and named in
   `AdminReview`. **Add** in Import leaves it out; **Replace** shows it before it applies. The question
   appears once per site while the browser stays open, because players often check for support on
-  every page. The PIN screen receives the site alone, compares it again when the PIN is right, and
+  every page. `ProtectedVideo.notice` says what the site and Google receive, unfolded, in all three
+  places a site can be allowed: the PIN screen, Site rules and **Replace** in Import (from 0.9.69).
+  The PIN screen receives the site alone, compares it again when the PIN is right, and
   approves nothing else. Taking the permission back reloads the page, which stops the film.
   - The engine asks Android for the software level (L3), so a service may limit the picture quality.
   - The engine gives Widevine a random ID per origin (`media.eme.mediadrm.origin-id.enabled`, on by

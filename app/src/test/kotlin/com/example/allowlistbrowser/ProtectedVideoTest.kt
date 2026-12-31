@@ -72,6 +72,16 @@ class ProtectedVideoTest {
             assertNull(url, ProtectedVideo.siteOf(url))
     }
 
+    /** Google's consent rule: say what is sent, and to whom, wherever a site can be allowed. */
+    @Test fun saysWhatGoogleReceivesWhereverASiteIsAllowed() {
+        val notice = ProtectedVideo.notice
+        for (part in listOf("Widevine", "Google", "IP address", "identifier")) assertTrue(part, part in notice)
+        assertEquals(notice, ProtectedVideo.Approval(shop, day).note)
+        assertEquals("\n\n" + notice, ProtectedVideo.noticeFor(list, allowed))
+        assertEquals("", ProtectedVideo.noticeFor(allowed, allowed))
+        assertEquals("", ProtectedVideo.noticeFor(allowed, list))
+    }
+
     @Test fun savesAndReadsStrictly() {
         val text = allowed.encode()
         assertTrue(text.contains("protected-video *.shop.test\t2026-12-29\n"))
